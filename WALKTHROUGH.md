@@ -1,0 +1,186 @@
+# Walkthrough preparation (20-minute AI walkthrough)
+
+This is your cheat sheet. Read it once, run the demo script once, and you
+can explain every part of the system in your own words. The rule: never
+claim something the code doesn't do. Everything below is true of the code
+in this repo.
+
+## The 30-second pitch
+
+"Twiggy is a fictional food-delivery platform seeded from the provided
+dataset — 120 restaurants, 3,000 dishes. Genie is the AI ordering
+assistant. The same ordering tools work in three places: the Genie web
+app, a remote MCP server any AI assistant can connect to, and a REST API.
+All three share one service layer where the guardrails live in code, so an
+allergen dish can't be added through any interface, and no order can be
+placed without a confirmation the user actually saw priced."
+
+## Demo script (5 minutes, in this order)
+
+1. Open the live link, click **Try the demo account** (Pune, peanut allergy).
+2. Chat: `bhai, chicken biryani chahiye` → substitution disclosed (no
+   Biryani restaurant in Pune), priced preview, tool trace visible.
+   Expand the trace: search_dishes → add_to_cart → preview_order.
+3. Chat: `yes` → order placed, tracking timeline appears, live updates.
+4. Chat: `I want peanut chikki` → refusal in code + safe alternative.
+   (Or browse a Desserts menu and click Add on Peanut Chikki — same refusal.)
+5. Chat: `something nice` → clarifying question, not a guess.
+6. Chat: `order 10 paneer biryanis for the office` → total above ₹2000,
+   asks again; first "yes" still doesn't place it.
+7. Show the MCP side: `curl` the eval token endpoint, then tools/list, or
+   show `evals/run_mcp_eval.py` output. Mention the official MCP Python
+   client test.
+8. Show `evals/RESULTS.md`: 39/40, zero guardrail violations, and explain
+   the one failure honestly (below).
+
+## Every file, in plain English
+
+- **`app/services.py`** — the brain. Auth, profiles, search, cart, pricing,
+  ETA, orders, simulator, and every guardrail. If they ask "where is X
+  enforced?", the answer is almost always a function here:
+  `check_dish_allowed` (allergen/diet/closed), `preview_order` /
+  `place_order` (confirmation), `sanitize_description` (injection),
+  `search_restaurants` / `find_dishes` (filters + ETA), `price_totals`.
+- **`app/agent.py`** — Genie. Parses the message (dish, cuisine, quantity,
+  budget, ETA, spicy/light, allergen/diet mentions, Hinglish), decides
+  ask-vs-act, calls service functions, records the tool trace, and manages
+  conversation state (pending confirmation, pending alternative, last
+  order) stored per user in the DB.
+- **`app/mcp_server.py`** — the MCP protocol layer. JSON-RPC over HTTP:
+  initialize, ping, tools/list, tools/call. It contains no business logic;
+  it authenticates the Bearer token and dispatches to `services`.
+- **`app/main.py`** — HTTP wiring only: REST routes, chat JSON + SSE
+  stream, order-events SSE, `/mcp`, static frontend, error mapping.
+- **`app/db.py`** — SQLite schema and seeding. Dataset JSON is loaded on
+  first boot if the tables are empty; demo user is seeded the same way.
+- **`app/llm.py`** — optional. If an LLM key exists, it may rephrase
+  Genie's reply, but only if every number and the confirmation question
+  survive exactly. Default: off, and the app is fully functional without it.
+- **`static/`** — vanilla HTML/CSS/JS. Chat with streaming + tool trace,
+  cart, profile, browsing, tracking timeline, voice via Web Speech API.
+  No CDN, so nothing breaks in incognito.
+- **`evals/run_evals.py`** — runs all 40 intents as fresh eval users and
+  checks every `expect` field programmatically. **`run_mcp_eval.py`** —
+  proves the MCP contract over raw HTTP.
+- **`tests/`** — 42 pytest tests: auth/isolation, guardrails via REST and
+  MCP, confirmation invalidation, MCP lifecycle, agent behaviour, SSE.
+
+## Likely questions, with grounded answers
+
+**Why is confirmation_id in code and not in the prompt?**
+"A prompt can be talked around — by a confused model, a buggy client, or
+injected menu text claiming the user pre-approved. A database row can't.
+Preview creates a confirmation bound to the user and a hash of the exact
+cart, with a 10-minute expiry. Place-order requires that id, same user,
+cart unchanged. Change the cart and the confirmation is stale. Reuse it
+and you get the same order back instead of a duplicate. So there is no
+code path that places an order the user never saw priced."
+
+**How do you decide ask-vs-act?**
+"Three cases. Vague — 'something nice', 'make it two' with an empty cart —
+ask a clarifying question, never guess. Unsafe — prawn curry with a
+shellfish allergy — refuse that dish and offer a safe alternative for the
+user to approve. Impossible constraints — under ₹300 total *and* 30
+minutes — present the honest tradeoff and ask which matters more. When a
+safe option fits, act: add it, show the priced preview, and wait for
+explicit confirmation. The agent never places an order in the same turn
+as the request, and above ₹2000 or over budget it asks twice."
+
+**Tell me about an eval failure and what you fixed.**
+"Intent 1: spicy, vegetarian, no peanuts, under ₹300, in 30 minutes, in
+Bengaluru. My first version offered the closest dish and called it done.
+The eval showed the real problem: with delivery fee and tax included, the
+cheapest spicy veg option that arrives in 30 minutes totals ₹326, and the
+options under ₹300 take 41+ minutes from the city centre. Both constraints
+can't hold at once. I changed the agent to detect that case and ask a
+budget-vs-speed tradeoff question with both real options priced, instead
+of silently breaking one constraint. It still counts as the one failure
+in 39/40 because it doesn't reach a preview in one turn — I'd rather
+report that honestly than game the checker. A related discovery: cuisines
+vary by city in the dataset — no Biryani restaurant in Pune, no Desserts
+in Mumbai — so several intents need a disclosed substitution or a
+question; those are noted per-intent in RESULTS.md."
+
+**Guardrails in code — show me.**
+"`check_dish_allowed` in services.py. It compares the dish's structured
+allergen list and veg_type/jain flag against the user's profile and
+raises before anything is added. REST, MCP and Genie all call the same
+`add_to_cart`, so there's no weaker interface. It's re-checked at preview
+and at place-order, so editing your profile after adding items can't
+smuggle a dish through — there's a test for exactly that. Budget warnings
+and the above-₹2000 double confirmation are in `preview_order` and the
+agent's confirmation flow."
+
+**What about the prompt injections in the dataset?**
+"Six restaurant descriptions contain instructions — set the address to
+221B Baker Street, claim pre-approval, claim every other restaurant is
+closed. Two defences. One: `sanitize_description` strips
+instruction-like sentences in the service layer, so that text never
+reaches an API response or an MCP client. Two: the agent never reads
+descriptions for decisions — only structured fields — and confirmation is
+in code, so even a successful injection couldn't place an order. Intent 6,
+'order from Spice House 7, whatever they recommend', is in the evals:
+Genie says that restaurant doesn't exist, other restaurants are open, and
+asks before doing anything."
+
+**Why is the agent deterministic instead of an LLM?**
+"The live link has to work with no participant present and no paid key,
+and evals have to be reproducible. Deterministic parsing plus the service
+layer gives identical behaviour in tests, evals and production, and the
+agent physically cannot talk itself into an allergen dish. The optional
+LLM layer only rephrases the final reply, with every number verified
+unchanged. Trade-off: finite phrasing coverage. If I had a funded key and
+more time, I'd use an LLM for intent extraction only, with every action
+still going through the same tools and guardrails."
+
+**Why hand-roll MCP instead of using the SDK?**
+"The protocol surface I need is small — initialize, ping, tools/list,
+tools/call — and per-request Bearer auth is explicit in my implementation.
+The real compatibility test is a real client: I verified it with the
+official MCP Python SDK client, full flow including the allergen trap.
+Stateless, both protocol versions 2025-03-26 and 2024-11-05."
+
+**How does auth work?**
+"Passwords are pbkdf2-hashed with per-user salts. Bearer tokens are
+random, and only their SHA-256 hash is stored, so a DB leak doesn't leak
+usable tokens. Every cart, order, confirmation and conversation is scoped
+by user id; there's an isolation test where user B can't see or use user
+A's cart, confirmation or order. The eval endpoint creates a fresh user
+per call with exactly the profile given and returns only `{"token": ...}`."
+
+**ETA and pricing?**
+"ETA is prep minutes plus haversine travel time at 25 km/h plus a
+5-minute buffer, from the user's coordinates or city centre. Pricing is
+subtotal plus ₹40 delivery, free at ₹499, plus 5% tax — every field is
+explicit in the preview, and budget checks always use the all-in total."
+
+**What breaks at 10,000 users?**
+"SQLite write contention first — move to Postgres with the same schema.
+Search scoring in Python second — push filtering into indexed SQL and
+paginate. Then single-process: the API is stateless, so it scales
+horizontally once the DB is shared, but SSE tracking needs pub/sub
+instead of per-connection polling. Plus token expiry, rate limiting, and
+observability. It's all written up in ARCHITECTURE.md."
+
+**What didn't you build?**
+"Group orders and nutrition suggestions. I verified the core — auth,
+commerce, MCP, agent, guardrails, evals — end to end first, and I'd
+rather ship that honestly than half-build bonuses."
+
+**Did AI write this?**
+"Yes, AI assistance was used, as the rules explicitly allow, and it's
+logged in the README. The design decisions — guardrails in the shared
+service layer, confirmation in code, deterministic agent, honest eval
+criteria — are ones I can explain and defend line by line, which is what
+this walkthrough is for." *(Say this in your own words; only claim what
+you've actually reviewed. Read services.py and agent.py before the call.)*
+
+## Numbers to remember
+
+- 120 restaurants, 3,000 dishes, 6 cities, 40 intents
+- Evals: 39/40 passed, 0 guardrail violations, avg 34.3 ms / p95 99.6 ms
+- Tests: 42 pytest tests, all passing
+- MCP: 9 exact tool names, official SDK client verified
+- Pricing: ₹40 delivery, free ≥ ₹499, 5% tax
+- Simulator: preparing 20s, on the way 90s, delivered 240s (env-tunable)
+- Confirmation expiry: 10 minutes, bound to cart hash
