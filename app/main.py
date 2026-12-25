@@ -41,6 +41,15 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def no_cache_frontend(request: Request, call_next):
+    """Never let browsers pair new HTML with stale cached CSS/JS."""
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 @app.exception_handler(ServiceError)
 async def service_error_handler(_request: Request, exc: ServiceError):
     return JSONResponse(status_code=exc.status, content=exc.to_dict())
