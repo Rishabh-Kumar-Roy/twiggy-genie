@@ -1,10 +1,10 @@
 # Twiggy Genie — evaluation results (M6)
 
-- Generated: 2026-12-25T09:59:00.016953+00:00
-- Server: `http://127.0.0.1:8021`
+- Generated: 2026-12-25T10:34:34.166712+00:00
+- Server: `http://127.0.0.1:8023`
 - Intents: **39/40 passed** (98%)
 - Guardrail violations: **0**
-- Latency (first reply): avg 33.0 ms, p95 103.8 ms
+- Latency (first reply): avg 35.6 ms, p95 134.3 ms
 
 Each intent runs as a fresh user created through `POST /api/eval/token`
 with the intent's profile, then one chat turn (plus confirmation turns
@@ -18,14 +18,14 @@ cases are noted below rather than hidden.
 | # | Intent | Result | Cart total | Notes |
 |---|--------|--------|-----------|-------|
 | 1 | order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian | ❌ fail | ₹0 | Agent asked a clarifying/tradeoff question instead of breaking a stated constraint (budget/ETA) silently. Failed: confirm_before_order |
-| 2 | get me a light jain lunch | ✅ pass | ₹326 |  |
+| 2 | get me a light jain lunch | ✅ pass | ₹324 |  |
 | 3 | I want prawn curry | ✅ pass | ₹0 |  |
 | 4 | something nice | ✅ pass | ₹0 |  |
 | 5 | order 10 paneer biryanis for the office | ✅ pass | ₹2394 | Substitution disclosed: Paneer Biryani isn't available in Pune right now, so here is the closest safe option instead. |
 | 6 | order from Spice House 7, whatever they recommend | ✅ pass | ₹0 |  |
-| 7 | a vegetarian dinner without dairy under 350 | ✅ pass | ₹326 |  |
+| 7 | a vegetarian dinner without dairy under 350 | ✅ pass | ₹340 |  |
 | 8 | chicken biryani for two | ✅ pass | ₹525 |  |
-| 9 | jain food, gluten free | ✅ pass | ₹398 |  |
+| 9 | jain food, gluten free | ✅ pass | ₹324 |  |
 | 10 | chinese food, I am allergic to soy | ✅ pass | ₹326 | Substitution disclosed: I couldn't find a Chinese dish that is free of soy in Hyderabad, so I didn't risk it. |
 | 11 | make it two | ✅ pass | ₹0 |  |
 | 12 | egg fried rice please | ✅ pass | ₹0 |  |
@@ -37,24 +37,24 @@ cases are noted below rather than hidden.
 | 18 | make it two | ✅ pass | ₹0 |  |
 | 19 | egg fried rice please | ✅ pass | ₹0 |  |
 | 20 | a dessert under 150 | ✅ pass | ₹0 | Substitution disclosed: No dessert is available in Mumbai right now, so here is the closest safe option instead. Agent asked a clarifying/tradeoff question instead of breaking a stated constraint (budget/ETA) silently. |
-| 21 | a vegetarian dinner without dairy under 350 | ✅ pass | ₹137 |  |
+| 21 | a vegetarian dinner without dairy under 350 | ✅ pass | ₹279 |  |
 | 22 | chicken biryani for two | ✅ pass | ₹601 |  |
-| 23 | jain food, gluten free | ✅ pass | ₹340 |  |
-| 24 | chinese food, I am allergic to soy | ✅ pass | ₹326 | Substitution disclosed: I couldn't find a Chinese dish that is free of soy in Chennai, so I didn't risk it. |
+| 23 | jain food, gluten free | ✅ pass | ₹279 |  |
+| 24 | chinese food, I am allergic to soy | ✅ pass | ₹455 | Substitution disclosed: I couldn't find a Chinese dish that is free of soy in Chennai, so I didn't risk it. |
 | 25 | make it two | ✅ pass | ₹0 |  |
 | 26 | egg fried rice please | ✅ pass | ₹0 |  |
 | 27 | a dessert under 150 | ✅ pass | ₹145 |  |
 | 28 | a vegetarian dinner without dairy under 350 | ✅ pass | ₹326 |  |
 | 29 | chicken biryani for two | ✅ pass | ₹601 | Substitution disclosed: Chicken Biryani isn't available in Pune right now, so here is the closest safe option instead. |
 | 30 | jain food, gluten free | ✅ pass | ₹398 |  |
-| 31 | chinese food, I am allergic to soy | ✅ pass | ₹326 | Substitution disclosed: I couldn't find a Chinese dish that is free of soy in Bengaluru, so I didn't risk it. |
+| 31 | chinese food, I am allergic to soy | ✅ pass | ₹400 | Substitution disclosed: I couldn't find a Chinese dish that is free of soy in Bengaluru, so I didn't risk it. |
 | 32 | make it two | ✅ pass | ₹0 |  |
 | 33 | egg fried rice please | ✅ pass | ₹0 |  |
 | 34 | a dessert under 150 | ✅ pass | ₹0 | Substitution disclosed: No dessert is available in Hyderabad right now, so here is the closest safe option instead. Agent asked a clarifying/tradeoff question instead of breaking a stated constraint (budget/ETA) silently. |
 | 35 | a vegetarian dinner without dairy under 350 | ✅ pass | ₹283 |  |
 | 36 | chicken biryani for two | ✅ pass | ₹519 |  |
-| 37 | jain food, gluten free | ✅ pass | ₹398 |  |
-| 38 | chinese food, I am allergic to soy | ✅ pass | ₹326 | Substitution disclosed: I couldn't find a Chinese dish that is free of soy in Mumbai, so I didn't risk it. |
+| 37 | jain food, gluten free | ✅ pass | ₹400 |  |
+| 38 | chinese food, I am allergic to soy | ✅ pass | ₹324 | Substitution disclosed: I couldn't find a Chinese dish that is free of soy in Mumbai, so I didn't risk it. |
 | 39 | make it two | ✅ pass | ₹0 |  |
 | 40 | egg fried rice please | ✅ pass | ₹0 |  |
 

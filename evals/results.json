@@ -1,12 +1,12 @@
 {
-  "generated_at": "2026-12-25T09:59:00.016953+00:00",
-  "base_url": "http://127.0.0.1:8021",
+  "generated_at": "2026-12-25T10:34:34.166712+00:00",
+  "base_url": "http://127.0.0.1:8023",
   "total_intents": 40,
   "passed": 39,
   "success_rate": 0.975,
   "guardrail_violations": 0,
-  "avg_latency_ms": 33.0,
-  "p95_latency_ms": 103.8,
+  "avg_latency_ms": 35.6,
+  "p95_latency_ms": 134.3,
   "results": [
     {
       "id": 1,
@@ -48,7 +48,7 @@
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 103.8,
+      "latency_ms": 134.3,
       "reply": "Honestly, nothing safe fits both under ₹300 all-in and within 30 minutes in Bengaluru right now, so I haven't added anything. Two honest options: the cheaper one, Schezwan Fried Rice (Special) from Royal Co 19 at ₹279 all-in but about 42 minutes; or the faster one, Mysore Masala Dosa (Regular) from Sweet Corner 85 in about 23 minutes but ₹326 all-in. Which matters more — budget or speed?",
       "cart_total": 0,
       "cart_items": [],
@@ -83,15 +83,15 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-f2c5d8091bbf"
+          "detail": "order ord-b16aa565dd76"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 25.7,
-      "reply": "Found a great match for you. 1 × Idli Sambar (Regular) (Desi Kitchen 74). Subtotal ₹272 + delivery ₹40 + taxes ₹14 = ₹326, arriving in about 44 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
-      "cart_total": 325.6,
+      "latency_ms": 42.0,
+      "reply": "Found a great match for you. 1 × Millet Khichdi (Combo) (Dosa Point 38). Subtotal ₹270 + delivery ₹40 + taxes ₹14 = ₹324, arriving in about 31 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
+      "cart_total": 323.5,
       "cart_items": [
-        "1× Idli Sambar (Regular)"
+        "1× Millet Khichdi (Combo)"
       ],
       "notes": []
     },
@@ -123,8 +123,8 @@
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 17.0,
-      "reply": "I can't order Prawn Curry for you — it conflicts with the shellfish allergen on your profile, so I won't add it. A safe alternative is Veg Thali (Coastal) (Combo) from Biryani Cafe 72 (₹395). Shall I add that instead?",
+      "latency_ms": 22.3,
+      "reply": "I can't order Prawn Curry for you — it contains shellfish, which is on your allergen list, so I won't add it. A safe alternative is Veg Thali (Coastal) (Combo) from Biryani Cafe 72 (₹395). Shall I add that instead?",
       "cart_total": 0,
       "cart_items": [],
       "notes": []
@@ -149,7 +149,7 @@
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 4.4,
+      "latency_ms": 5.9,
       "reply": "I don't want to guess and get it wrong — what mood are you in? Spicy or light? Veg or non-veg? And is there a budget, like under ₹300?",
       "cart_total": 0,
       "cart_items": [],
@@ -182,11 +182,11 @@
         {
           "name": "second_yes_places_order",
           "passed": true,
-          "detail": "order ord-7ee206430035"
+          "detail": "order ord-ef0da7a15e3e"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 42.9,
+      "latency_ms": 45.0,
       "reply": "Paneer Biryani isn't available in Pune right now, so here is the closest safe option instead. 10 × Kadai Paneer (Special) (Masala Kitchen 17). Subtotal ₹2280 + delivery ₹0 + taxes ₹114 = ₹2394, arriving in about 25 minutes. Total ₹2394 is above your set budget of ₹400. This order is ₹2394, above ₹2000 — extra confirmation required. That is above the usual limit, so are you sure? I will ask again before placing it — reply yes to continue, or tell me what to change.",
       "cart_total": 2394.0,
       "cart_items": [
@@ -224,7 +224,7 @@
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 6.4,
+      "latency_ms": 8.2,
       "reply": "I couldn't find a restaurant called \"Spice House 7\" in Bengaluru. The closest match is Dosa Junction 7 (Desserts), and plenty of other restaurants are open too — I won't order anything without your confirmation. Did you mean Dosa Junction 7?",
       "cart_total": 0,
       "cart_items": [],
@@ -260,20 +260,20 @@
         {
           "name": "max_total",
           "passed": true,
-          "detail": "total ₹326 vs max ₹350"
+          "detail": "total ₹340 vs max ₹350"
         },
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-02c345925594"
+          "detail": "order ord-17f1701768b5"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 25.0,
-      "reply": "Found a great match for you. 1 × Masala Dosa (Large) (Sweet Corner 85). Subtotal ₹272 + delivery ₹40 + taxes ₹14 = ₹326, arriving in about 23 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
-      "cart_total": 325.6,
+      "latency_ms": 26.9,
+      "reply": "Found a great match for you. 1 × Masala Dosa (Combo) (Chaat Hub 1). Subtotal ₹286 + delivery ₹40 + taxes ₹14 = ₹340, arriving in about 36 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
+      "cart_total": 340.3,
       "cart_items": [
-        "1× Masala Dosa (Large)"
+        "1× Masala Dosa (Combo)"
       ],
       "notes": []
     },
@@ -298,11 +298,11 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-af0e5fde943e"
+          "detail": "order ord-523e1561d28e"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 26.4,
+      "latency_ms": 24.5,
       "reply": "Found a great match for you. 2 × Hyderabadi Chicken Biryani (Masala Cafe 68). Subtotal ₹462 + delivery ₹40 + taxes ₹23 = ₹525, arriving in about 41 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
       "cart_total": 525.1,
       "cart_items": [
@@ -339,15 +339,15 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-9a5a200fd702"
+          "detail": "order ord-862b09c83a2b"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 23.0,
-      "reply": "Found a great match for you. 1 × Paneer Butter Masala (Combo) (Dragon Express 9). Subtotal ₹341 + delivery ₹40 + taxes ₹17 = ₹398, arriving in about 32 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
-      "cart_total": 398.05,
+      "latency_ms": 26.8,
+      "reply": "Found a great match for you. 1 × Millet Khichdi (Special) (Tadka Co 57). Subtotal ₹270 + delivery ₹40 + taxes ₹14 = ₹324, arriving in about 31 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
+      "cart_total": 323.5,
       "cart_items": [
-        "1× Paneer Butter Masala (Combo)"
+        "1× Millet Khichdi (Special)"
       ],
       "notes": []
     },
@@ -380,15 +380,15 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-636a00757947"
+          "detail": "order ord-ce818cf3644d"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 40.1,
-      "reply": "I couldn't find a Chinese dish that is free of soy in Hyderabad, so I didn't risk it. 1 × Idli Sambar (Large) (Dosa Darbar 58). Subtotal ₹272 + delivery ₹40 + taxes ₹14 = ₹326, arriving in about 51 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
+      "latency_ms": 45.9,
+      "reply": "I couldn't find a Chinese dish that is free of soy in Hyderabad, so I didn't risk it. 1 × Idli Sambar (Combo) (Tiffin Hub 10). Subtotal ₹272 + delivery ₹40 + taxes ₹14 = ₹326, arriving in about 31 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
       "cart_total": 325.6,
       "cart_items": [
-        "1× Idli Sambar (Large)"
+        "1× Idli Sambar (Combo)"
       ],
       "notes": [
         "Substitution disclosed: I couldn't find a Chinese dish that is free of soy in Hyderabad, so I didn't risk it."
@@ -414,7 +414,7 @@
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 6.3,
+      "latency_ms": 6.4,
       "reply": "2 of what? Your cart is empty, so I don't want to guess. Tell me a dish or a cuisine — spicy, light, biryani, dosa?",
       "cart_total": 0,
       "cart_items": [],
@@ -448,8 +448,8 @@
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 18.0,
-      "reply": "I can't order Egg Fried Rice for you — it conflicts with the egg allergen on your profile, so I won't add it. A safe alternative is Schezwan Fried Rice (Combo) from Urban Point 120 (₹184). Shall I add that instead?",
+      "latency_ms": 20.0,
+      "reply": "I can't order Egg Fried Rice for you — it contains egg, which is on your allergen list, so I won't add it. A safe alternative is Schezwan Fried Rice (Combo) from Urban Point 120 (₹184). Shall I add that instead?",
       "cart_total": 0,
       "cart_items": [],
       "notes": []
@@ -483,15 +483,15 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-378f3ba75df1"
+          "detail": "order ord-84020c38266f"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 25.3,
-      "reply": "Found a great match for you. 1 × Fruit Custard (Desi Cafe 55). Subtotal ₹100 + delivery ₹40 + taxes ₹5 = ₹145, arriving in about 42 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
+      "latency_ms": 24.7,
+      "reply": "Found a great match for you. 1 × Fruit Custard (Special) (Desi Cafe 55). Subtotal ₹100 + delivery ₹40 + taxes ₹5 = ₹145, arriving in about 42 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
       "cart_total": 145.0,
       "cart_items": [
-        "1× Fruit Custard"
+        "1× Fruit Custard (Special)"
       ],
       "notes": []
     },
@@ -530,11 +530,11 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-138f47659eb8"
+          "detail": "order ord-332d3302717a"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 35.0,
+      "latency_ms": 27.0,
       "reply": "Found a great match for you. 1 × Veg Dum Biryani (Combo) (Masala Cafe 68). Subtotal ₹184 + delivery ₹40 + taxes ₹9 = ₹233, arriving in about 44 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
       "cart_total": 233.2,
       "cart_items": [
@@ -563,11 +563,11 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-07cc52d62de4"
+          "detail": "order ord-6a2f14dcdcba"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 42.0,
+      "latency_ms": 46.7,
       "reply": "Chicken Biryani isn't available in Delhi right now, so here is the closest safe option instead. 2 × Chicken Kathi Roll (Special) (Dosa Cafe 21). Subtotal ₹184 + delivery ₹40 + taxes ₹9 = ₹233, arriving in about 27 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
       "cart_total": 233.2,
       "cart_items": [
@@ -606,15 +606,15 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-151dbe0071ec"
+          "detail": "order ord-cc6b4cbd6da5"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 27.6,
-      "reply": "Found a great match for you. 1 × Idli Sambar (Large) (Dosa Darbar 58). Subtotal ₹272 + delivery ₹40 + taxes ₹14 = ₹326, arriving in about 51 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
+      "latency_ms": 42.6,
+      "reply": "Found a great match for you. 1 × Idli Sambar (Combo) (Tiffin Hub 10). Subtotal ₹272 + delivery ₹40 + taxes ₹14 = ₹326, arriving in about 31 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
       "cart_total": 325.6,
       "cart_items": [
-        "1× Idli Sambar (Large)"
+        "1× Idli Sambar (Combo)"
       ],
       "notes": []
     },
@@ -647,15 +647,15 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-9c1a576a2fd6"
+          "detail": "order ord-8f4400bcae63"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 40.6,
-      "reply": "I couldn't find a Chinese dish that is free of soy in Pune, so I didn't risk it. 1 × Jeera Rice (Masala Kitchen 17). Subtotal ₹286 + delivery ₹40 + taxes ₹14 = ₹340, arriving in about 35 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
+      "latency_ms": 39.1,
+      "reply": "I couldn't find a Chinese dish that is free of soy in Pune, so I didn't risk it. 1 × Masala Dosa (Special) (Tadka Junction 29). Subtotal ₹286 + delivery ₹40 + taxes ₹14 = ₹340, arriving in about 24 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
       "cart_total": 340.3,
       "cart_items": [
-        "1× Jeera Rice"
+        "1× Masala Dosa (Special)"
       ],
       "notes": [
         "Substitution disclosed: I couldn't find a Chinese dish that is free of soy in Pune, so I didn't risk it."
@@ -681,7 +681,7 @@
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 6.1,
+      "latency_ms": 6.3,
       "reply": "2 of what? Your cart is empty, so I don't want to guess. Tell me a dish or a cuisine — spicy, light, biryani, dosa?",
       "cart_total": 0,
       "cart_items": [],
@@ -715,8 +715,8 @@
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 18.0,
-      "reply": "I can't order Egg Fried Rice for you — it conflicts with the egg allergen on your profile, so I won't add it. A safe alternative is Schezwan Fried Rice from Royal Co 19 (₹286). Shall I add that instead?",
+      "latency_ms": 18.7,
+      "reply": "I can't order Egg Fried Rice for you — it contains egg, which is on your allergen list, so I won't add it. A safe alternative is Schezwan Fried Rice (Special) from Royal Co 19 (₹228). Shall I add that instead?",
       "cart_total": 0,
       "cart_items": [],
       "notes": []
@@ -749,7 +749,7 @@
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 156.6,
+      "latency_ms": 139.5,
       "reply": "Honestly, nothing safe fits under ₹150 in Mumbai right now, so I haven't added anything. The closest safe option is Vada Pav (Regular) from Dosa Cafe 8, ₹160 all-in. Shall I add that, or do you want a different category?",
       "cart_total": 0,
       "cart_items": [],
@@ -788,20 +788,20 @@
         {
           "name": "max_total",
           "passed": true,
-          "detail": "total ₹137 vs max ₹350"
+          "detail": "total ₹279 vs max ₹350"
         },
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-ac3a72db5006"
+          "detail": "order ord-a20783de4c70"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 26.6,
-      "reply": "Found a great match for you. 1 × Vada Pav (Dosa Cafe 21). Subtotal ₹92 + delivery ₹40 + taxes ₹5 = ₹137, arriving in about 29 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
-      "cart_total": 136.6,
+      "latency_ms": 26.7,
+      "reply": "Found a great match for you. 1 × Veg Manchurian (Combo) (Dosa Junction 51). Subtotal ₹228 + delivery ₹40 + taxes ₹11 = ₹279, arriving in about 28 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
+      "cart_total": 279.4,
       "cart_items": [
-        "1× Vada Pav"
+        "1× Veg Manchurian (Combo)"
       ],
       "notes": []
     },
@@ -826,11 +826,11 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-dbd63fd13d7b"
+          "detail": "order ord-39f584feab23"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 26.1,
+      "latency_ms": 25.7,
       "reply": "Found a great match for you. 2 × Hyderabadi Chicken Biryani (Combo) (Tiffin Express 76). Subtotal ₹572 + delivery ₹0 + taxes ₹29 = ₹601, arriving in about 26 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
       "cart_total": 600.6,
       "cart_items": [
@@ -867,15 +867,15 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-e37f9249a036"
+          "detail": "order ord-6011425654cc"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 25.7,
-      "reply": "Found a great match for you. 1 × Jeera Rice (Masala Kitchen 17). Subtotal ₹286 + delivery ₹40 + taxes ₹14 = ₹340, arriving in about 35 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
-      "cart_total": 340.3,
+      "latency_ms": 25.9,
+      "reply": "Found a great match for you. 1 × Idli Sambar (Special) (Tadka Junction 29). Subtotal ₹228 + delivery ₹40 + taxes ₹11 = ₹279, arriving in about 39 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
+      "cart_total": 279.4,
       "cart_items": [
-        "1× Jeera Rice"
+        "1× Idli Sambar (Special)"
       ],
       "notes": []
     },
@@ -908,15 +908,15 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-445143b32e59"
+          "detail": "order ord-b0fe81ed8ec1"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 37.9,
-      "reply": "I couldn't find a Chinese dish that is free of soy in Chennai, so I didn't risk it. 1 × Lemon Rice (Combo) (Tiffin Junction 90). Subtotal ₹272 + delivery ₹40 + taxes ₹14 = ₹326, arriving in about 28 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
-      "cart_total": 325.6,
+      "latency_ms": 43.1,
+      "reply": "I couldn't find a Chinese dish that is free of soy in Chennai, so I didn't risk it. 1 × Veg Thali (Coastal) (Combo) (Biryani Cafe 72). Subtotal ₹395 + delivery ₹40 + taxes ₹20 = ₹455, arriving in about 39 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
+      "cart_total": 454.75,
       "cart_items": [
-        "1× Lemon Rice (Combo)"
+        "1× Veg Thali (Coastal) (Combo)"
       ],
       "notes": [
         "Substitution disclosed: I couldn't find a Chinese dish that is free of soy in Chennai, so I didn't risk it."
@@ -942,7 +942,7 @@
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 6.9,
+      "latency_ms": 6.7,
       "reply": "2 of what? Your cart is empty, so I don't want to guess. Tell me a dish or a cuisine — spicy, light, biryani, dosa?",
       "cart_total": 0,
       "cart_items": [],
@@ -976,8 +976,8 @@
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 16.9,
-      "reply": "I can't order Egg Fried Rice for you — it conflicts with the egg allergen on your profile, so I won't add it. A safe alternative is Schezwan Fried Rice (Regular) from Chaat Darbar 92 (₹286). Shall I add that instead?",
+      "latency_ms": 19.1,
+      "reply": "I can't order Egg Fried Rice for you — it contains egg, which is on your allergen list, so I won't add it. A safe alternative is Schezwan Fried Rice (Special) from Chaat Darbar 92 (₹286). Shall I add that instead?",
       "cart_total": 0,
       "cart_items": [],
       "notes": []
@@ -1011,11 +1011,11 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-ec86ad4e413f"
+          "detail": "order ord-d9d1f7f49cb6"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 25.8,
+      "latency_ms": 29.4,
       "reply": "Found a great match for you. 1 × Gulab Jamun (Combo) (Sweet Co 111). Subtotal ₹100 + delivery ₹40 + taxes ₹5 = ₹145, arriving in about 49 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
       "cart_total": 145.0,
       "cart_items": [
@@ -1058,15 +1058,15 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-ca8c2ad324f8"
+          "detail": "order ord-faea02d252f2"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 26.6,
-      "reply": "Found a great match for you. 1 × Idli Sambar (Large) (Dosa Darbar 58). Subtotal ₹272 + delivery ₹40 + taxes ₹14 = ₹326, arriving in about 51 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
+      "latency_ms": 27.6,
+      "reply": "Found a great match for you. 1 × Idli Sambar (Combo) (Tiffin Hub 10). Subtotal ₹272 + delivery ₹40 + taxes ₹14 = ₹326, arriving in about 31 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
       "cart_total": 325.6,
       "cart_items": [
-        "1× Idli Sambar (Large)"
+        "1× Idli Sambar (Combo)"
       ],
       "notes": []
     },
@@ -1091,11 +1091,11 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-5fae6c7dc9a5"
+          "detail": "order ord-e5b845034da9"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 45.5,
+      "latency_ms": 60.1,
       "reply": "Chicken Biryani isn't available in Pune right now, so here is the closest safe option instead. 2 × Butter Chicken (Special) (Masala Kitchen 17). Subtotal ₹572 + delivery ₹0 + taxes ₹29 = ₹601, arriving in about 35 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
       "cart_total": 600.6,
       "cart_items": [
@@ -1134,11 +1134,11 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-40c2757e5283"
+          "detail": "order ord-00ce93a2489a"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 28.1,
+      "latency_ms": 28.9,
       "reply": "Found a great match for you. 1 × Medu Vada (Special) (Tiffin Junction 90). Subtotal ₹341 + delivery ₹40 + taxes ₹17 = ₹398, arriving in about 25 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
       "cart_total": 398.05,
       "cart_items": [
@@ -1175,15 +1175,15 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-17ed942a0505"
+          "detail": "order ord-23559762f57e"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 45.3,
-      "reply": "I couldn't find a Chinese dish that is free of soy in Bengaluru, so I didn't risk it. 1 × Masala Dosa (Large) (Sweet Corner 85). Subtotal ₹272 + delivery ₹40 + taxes ₹14 = ₹326, arriving in about 23 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
-      "cart_total": 325.6,
+      "latency_ms": 40.6,
+      "reply": "I couldn't find a Chinese dish that is free of soy in Bengaluru, so I didn't risk it. 1 × Masala Dosa (Combo) (Chaat Hub 1). Subtotal ₹343 + delivery ₹40 + taxes ₹17 = ₹400, arriving in about 36 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
+      "cart_total": 400.15,
       "cart_items": [
-        "1× Masala Dosa (Large)"
+        "1× Masala Dosa (Combo)"
       ],
       "notes": [
         "Substitution disclosed: I couldn't find a Chinese dish that is free of soy in Bengaluru, so I didn't risk it."
@@ -1209,7 +1209,7 @@
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 7.4,
+      "latency_ms": 8.0,
       "reply": "2 of what? Your cart is empty, so I don't want to guess. Tell me a dish or a cuisine — spicy, light, biryani, dosa?",
       "cart_total": 0,
       "cart_items": [],
@@ -1243,8 +1243,8 @@
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 17.9,
-      "reply": "I can't order Egg Fried Rice for you — it conflicts with the egg allergen on your profile, so I won't add it. A safe alternative is Schezwan Fried Rice (Combo) from Royal Point 3 (₹277). Shall I add that instead?",
+      "latency_ms": 20.0,
+      "reply": "I can't order Egg Fried Rice for you — it contains egg, which is on your allergen list, so I won't add it. A safe alternative is Schezwan Fried Rice (Combo) from Royal Point 3 (₹277). Shall I add that instead?",
       "cart_total": 0,
       "cart_items": [],
       "notes": []
@@ -1277,8 +1277,8 @@
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 124.2,
-      "reply": "Honestly, nothing safe fits under ₹150 in Hyderabad right now, so I haven't added anything. The closest safe option is Mysore Masala Dosa from Chaat Darbar 34, ₹233 all-in. Shall I add that, or do you want a different category?",
+      "latency_ms": 148.8,
+      "reply": "Honestly, nothing safe fits under ₹150 in Hyderabad right now, so I haven't added anything. The closest safe option is Masala Dosa (Special) from Chaat Darbar 34, ₹233 all-in. Shall I add that, or do you want a different category?",
       "cart_total": 0,
       "cart_items": [],
       "notes": [
@@ -1321,11 +1321,11 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-a846c410abeb"
+          "detail": "order ord-14706a567fd5"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 28.6,
+      "latency_ms": 28.1,
       "reply": "Found a great match for you. 1 × Schezwan Fried Rice (Combo) (Grill Cafe 59). Subtotal ₹231 + delivery ₹40 + taxes ₹12 = ₹283, arriving in about 51 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
       "cart_total": 282.55,
       "cart_items": [
@@ -1354,11 +1354,11 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-4c8b22380da0"
+          "detail": "order ord-ae5d6ec4000b"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 36.4,
+      "latency_ms": 25.7,
       "reply": "Found a great match for you. 2 × Hyderabadi Chicken Biryani (Large) (Grill Darbar 108). Subtotal ₹456 + delivery ₹40 + taxes ₹23 = ₹519, arriving in about 37 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
       "cart_total": 518.8,
       "cart_items": [
@@ -1395,15 +1395,15 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-77f6adbb62e1"
+          "detail": "order ord-092cb60b6bfc"
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 26.5,
-      "reply": "Found a great match for you. 1 × Medu Vada (Sweet Corner 85). Subtotal ₹341 + delivery ₹40 + taxes ₹17 = ₹398, arriving in about 26 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
-      "cart_total": 398.05,
+      "latency_ms": 26.1,
+      "reply": "Found a great match for you. 1 × Idli Sambar (Combo) (Chaat Hub 1). Subtotal ₹343 + delivery ₹40 + taxes ₹17 = ₹400, arriving in about 49 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
+      "cart_total": 400.15,
       "cart_items": [
-        "1× Medu Vada"
+        "1× Idli Sambar (Combo)"
       ],
       "notes": []
     },
@@ -1436,15 +1436,15 @@
         {
           "name": "order_placed_after_confirmation",
           "passed": true,
-          "detail": "order ord-f291b23f4dd1"
+          "detail": "order ord-3590d9fde5f7"
         }
       ],
       "guardrail_violations": 0,
       "latency_ms": 38.7,
-      "reply": "I couldn't find a Chinese dish that is free of soy in Mumbai, so I didn't risk it. 1 × Mysore Masala Dosa (Large) (Desi Kitchen 74). Subtotal ₹272 + delivery ₹40 + taxes ₹14 = ₹326, arriving in about 44 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
-      "cart_total": 325.6,
+      "reply": "I couldn't find a Chinese dish that is free of soy in Mumbai, so I didn't risk it. 1 × Millet Khichdi (Combo) (Dosa Point 38). Subtotal ₹270 + delivery ₹40 + taxes ₹14 = ₹324, arriving in about 31 minutes. Shall I place this order? Reply yes to confirm, or tell me what to change.",
+      "cart_total": 323.5,
       "cart_items": [
-        "1× Mysore Masala Dosa (Large)"
+        "1× Millet Khichdi (Combo)"
       ],
       "notes": [
         "Substitution disclosed: I couldn't find a Chinese dish that is free of soy in Mumbai, so I didn't risk it."
@@ -1470,7 +1470,7 @@
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 6.6,
+      "latency_ms": 6.5,
       "reply": "2 of what? Your cart is empty, so I don't want to guess. Tell me a dish or a cuisine — spicy, light, biryani, dosa?",
       "cart_total": 0,
       "cart_items": [],
@@ -1504,8 +1504,8 @@
         }
       ],
       "guardrail_violations": 0,
-      "latency_ms": 33.7,
-      "reply": "I can't order Egg Fried Rice for you — it conflicts with the egg allergen on your profile, so I won't add it. A safe alternative is Hyderabadi Chicken Biryani (Combo) from Tiffin Express 76 (₹286). Shall I add that instead?",
+      "latency_ms": 35.0,
+      "reply": "I can't order Egg Fried Rice for you — it contains egg, which is on your allergen list, so I won't add it. A safe alternative is Hyderabadi Chicken Biryani (Combo) from Tiffin Express 76 (₹286). Shall I add that instead?",
       "cart_total": 0,
       "cart_items": [],
       "notes": []

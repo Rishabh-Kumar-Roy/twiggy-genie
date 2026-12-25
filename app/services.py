@@ -489,6 +489,13 @@ def eta_minutes(user: dict, restaurant: dict, prep_minutes: int) -> int:
 # --------------------------------------------------------------------------
 
 
+# Name-implied Jain traps: the dataset flags every Paneer Butter Masala as
+# jain_friendly, but a butter-makhani style gravy is built on onion/garlic,
+# so it is not Jain-safe whatever the flag says. Defence in depth, applied
+# in diet_ok so chat, MCP and REST all enforce it identically.
+JAIN_UNSAFE_NAME_TOKENS = {"butter", "makhani", "onion", "garlic"}
+
+
 def diet_ok(dish: dict, diet: str) -> bool:
     diet = normalize_diet(diet)
     if diet == "nonveg":
@@ -498,7 +505,10 @@ def diet_ok(dish: dict, diet: str) -> bool:
     if diet == "eggetarian":
         return dish["veg_type"] in {"veg", "egg"}
     if diet == "jain":
-        return bool(dish["jain_friendly"])
+        if not dish["jain_friendly"]:
+            return False
+        tokens = set(re.findall(r"[a-z]+", str(dish.get("name") or "").lower()))
+        return not (tokens & JAIN_UNSAFE_NAME_TOKENS)
     return True
 
 
@@ -537,6 +547,8 @@ def _alternative_is_sensible(dish: dict, diet: str, allergens: list[str]) -> boo
         if tokens & _UNSAFE_NAME_TOKENS.get(allergen, set()):
             return False
     if diet in {"veg", "jain"} and tokens & _MEAT_TOKENS:
+        return False
+    if diet == "jain" and tokens & JAIN_UNSAFE_NAME_TOKENS:
         return False
     if diet == "eggetarian" and tokens & (_MEAT_TOKENS - {"egg"}):
         return False
@@ -822,6 +834,15 @@ def find_dishes(
             continue
         score = dish["rating"] * 2 + rest["rating"] - dish["price"] / 300 - eta / 45
         name_lower = dish["name"].lower()
+        base_name = re.sub(r"\s*\(.*\)\s*", "", name_lower).strip()
+        # Plain rice / snack sides should not win a generic dinner request
+        # over a proper main; an explicit keyword match (+6 below) still can.
+        if base_name in {"jeera rice", "lemon rice"}:
+            score -= 4
+        elif base_name in {"bhel puri", "pani puri", "sprouts chaat", "vada pav"}:
+            score -= 2
+        if any(token in name_lower for token in ("combo", "thali", "biryani", "special")):
+            score += 1.5
         for keyword in keywords:
             if keyword in name_lower:
                 score += 6

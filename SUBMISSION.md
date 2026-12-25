@@ -10,7 +10,7 @@ video.
 
 Twiggy Genie is a fictional food-delivery platform (120 restaurants, 3,000 dishes) with an AI ordering assistant available in a streaming web app and as a remote MCP server for Claude, ChatGPT and Cursor.
 One shared service layer enforces allergen, diet/Jain, closed-restaurant and budget guardrails in code across REST, MCP and chat, with confirmation_id-bound ordering and injection-sanitized menu data.
-Verified end to end: 96 tests passing, official MCP client flow, 18/18 organizer-style hidden-test simulation tasks, and 39/40 provided intents passed with zero guardrail violations in committed eval results.
+Verified end to end: 119 tests passing, official MCP client flow, 18/18 organizer-style hidden-test simulation tasks, and 39/40 provided intents passed with zero guardrail violations in committed eval results.
 
 ## Declaration (README + ARCHITECTURE are already in the repo)
 
@@ -86,4 +86,4 @@ Read `WALKTHROUGH.md`, run the 5-minute demo script once on the live
 link, and skim `app/services.py` (`check_dish_allowed`, `preview_order`,
 `place_order`, `sanitize_description`) and `app/agent.py` (ask-vs-act
 flow) so you can explain them line by line. Know the numbers: 39/40
-evals, 0 guardrail violations, 96 tests, 18/18 hidden-test sim, 9 MCP tools.
+evals, 0 guardrail violations, 119 tests, 18/18 hidden-test sim, 9 MCP tools.

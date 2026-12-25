@@ -201,7 +201,7 @@ pip install -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-96 tests covering auth/isolation, search sanitization, cart pricing,
+119 tests covering auth/isolation, search sanitization, cart pricing,
 confirmation flow and invalidation, allergen/diet/Jain/closed-restaurant
 guardrails via REST and MCP, the MCP lifecycle and exact tool names, agent
 clarification/confirmation/multi-turn/Hinglish behaviour, the simulator,

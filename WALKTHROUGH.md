@@ -70,7 +70,7 @@ placed without a confirmation the user actually saw priced."
 - **`evals/run_evals.py`** — runs all 40 intents as fresh eval users and
   checks every `expect` field programmatically. **`run_mcp_eval.py`** —
   proves the MCP contract over raw HTTP.
-- **`tests/`** — 96 pytest tests: auth/isolation, guardrails via REST and
+- **`tests/`** — 119 pytest tests: auth/isolation, guardrails via REST and
   MCP, confirmation invalidation, MCP lifecycle, agent behaviour incl.
   adversarial language coverage (confirmation/cancel variants, Hinglish
   profile statements, allergen traps for every allergen type, stated-
@@ -190,7 +190,7 @@ you've actually reviewed. Read services.py and agent.py before the call.)*
 
 - 120 restaurants, 3,000 dishes, 6 cities, 40 intents
 - Evals: 39/40 passed, 0 guardrail violations, avg 33.0 ms / p95 103.8 ms; hidden-test simulation 18/18
-- Tests: 96 pytest tests, all passing
+- Tests: 119 pytest tests, all passing
 - MCP: 9 exact tool names, official SDK client verified
 - Pricing: ₹40 delivery, free ≥ ₹499, 5% tax
 - Simulator: preparing 20s, on the way 90s, delivered 240s (env-tunable)

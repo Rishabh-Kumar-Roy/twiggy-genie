@@ -108,6 +108,30 @@ function setAuthMode(mode) {
   $("auth-error").hidden = true;
 }
 
+function applyProfile(profile) {
+  if (!profile) return;
+  state.profile = profile;
+  const chip = $("user-chip");
+  chip.hidden = false;
+  chip.textContent = `${profile.name || profile.email} · ${profile.city}`;
+  fillProfileForm(profile);
+}
+
+async function refreshProfile() {
+  try {
+    const data = await api("/api/profile");
+    applyProfile(data.profile || data);
+  } catch { /* keep last known profile */ }
+}
+
+function dietSuggestions() {
+  const diet = (state.profile && state.profile.diet) || "nonveg";
+  if (["veg", "jain", "eggetarian"].includes(diet)) {
+    return ["Something spicy under 300", "Paneer biryani", "A light veg lunch", "Bhai, khana chahiye"];
+  }
+  return ["Something spicy under 300", "Chicken biryani for two", "A light lunch", "Bhai, khana chahiye"];
+}
+
 async function onAuthed(data) {
   state.token = data.token;
   state.profile = data.profile;
@@ -132,7 +156,7 @@ async function onAuthed(data) {
       "Tell me a dish, a cuisine, or just a mood — I'll find something safe and " +
       "always confirm before placing an order."
   );
-  setSuggestions(["Something spicy under 300", "Chicken biryani for two", "A light lunch", "Bhai, khana chahiye"]);
+  setSuggestions(dietSuggestions());
 }
 
 function showAuth() {
@@ -338,6 +362,8 @@ async function sendChat(message) {
         state.preview = data.preview;
         renderCart(data.cart);
         setSuggestions(data.suggestions);
+        if (data.profile) applyProfile(data.profile);
+        refreshProfile();
         if (data.order) refreshOrders();
       },
     });
@@ -353,6 +379,8 @@ async function sendChat(message) {
       state.preview = data.preview;
       renderCart(data.cart);
       setSuggestions(data.suggestions);
+      if (data.profile) applyProfile(data.profile);
+      refreshProfile();
       if (data.order) refreshOrders();
     } catch (fallbackErr) {
       reply = "Sorry, something went wrong: " + fallbackErr.message;

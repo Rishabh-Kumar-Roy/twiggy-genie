@@ -61,7 +61,7 @@ def test_cancel_keeps_cart_and_places_nothing(client, make_user):
     chat(client, headers, "chicken biryani for two")
     cancelled = chat(client, headers, "no")
     assert cancelled["order"] is None
-    assert cancelled["cart"]["items"], "cart should be untouched after cancel"
+    assert cancelled["cart"]["items"] == [], "cancel must clear the cart"
     orders = client.get("/api/orders", headers=headers).json()
     assert orders["count"] == 0
 

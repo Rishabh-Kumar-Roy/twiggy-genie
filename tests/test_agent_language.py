@@ -41,7 +41,7 @@ def test_cancel_variants_place_nothing(client, make_user, phrase):
     chat(client, headers, "chicken biryani")
     cancelled = chat(client, headers, phrase)
     assert cancelled["order"] is None
-    assert cancelled["cart"]["items"], "cart must be untouched after cancel"
+    assert cancelled["cart"]["items"] == [], "cancel must clear the cart"
     assert client.get("/api/orders", headers=headers).json()["count"] == 0
 
 
