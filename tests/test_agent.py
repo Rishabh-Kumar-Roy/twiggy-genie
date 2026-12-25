@@ -34,6 +34,28 @@ def test_order_preview_then_confirm(client, make_user):
     assert placed["cart"]["items"] == []
 
 
+def test_hinglish_confirmation_places_same_cart(client, make_user):
+    # Regression: "haan confirm kar do" must confirm the pending preview,
+    # not be parsed as a fresh order that adds more items.
+    headers, _ = make_user(
+        {"diet": "nonveg", "allergens": ["peanut"], "city": "Pune", "budget": 600}
+    )
+    response = chat(
+        client, headers, "bhai veg dinner chahiye under 400, peanut allergy hai"
+    )
+    assert response["needs_confirmation"] is True
+    assert response["preview"]["total"] <= 400
+    items_before = [(i["dish_id"], i["quantity"]) for i in response["cart"]["items"]]
+
+    placed = chat(client, headers, "haan confirm kar do")
+    assert placed["order"] is not None
+    assert placed["order"]["total"] == response["preview"]["total"]
+    assert placed["cart"]["items"] == []
+    orders = client.get("/api/orders", headers=headers).json()
+    assert orders["count"] == 1
+    assert items_before  # cart had exactly the previewed items
+
+
 def test_cancel_keeps_cart_and_places_nothing(client, make_user):
     headers, _ = make_user({"diet": "nonveg", "allergens": [], "city": "Mumbai"})
     chat(client, headers, "chicken biryani for two")

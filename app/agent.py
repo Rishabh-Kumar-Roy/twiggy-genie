@@ -70,11 +70,13 @@ ALLERGEN_WORDS = {
 
 YES_PATTERN = re.compile(
     r"^(yes|yeah|yep|ok|okay|sure|confirm|confirmed|place it|order it|go ahead|"
-    r"haan|ha|theek hai|kar do|kardo|bhej do|done|proceed|yes please|"
-    r"yes,? place it|confirm karo|order kar do)[.! ]*$"
+    r"haan|ha|theek hai|kar do|kardo|bhej do|done|proceed|pakka|bilkul|"
+    r"confirm karo|order kar do|order place kar do|place kar do)"
+    r"(\s+(confirm|karo|kar do|kardo|place it|order kar do|please|bhai|pakka))*[.! ]*$"
 )
 NO_PATTERN = re.compile(
-    r"^(no|nope|cancel|stop|nahi|mat karo|ruk|ruko|not now|no thanks)[.! ]*$"
+    r"^(no|nope|cancel|stop|nahi|mat karo|ruk|ruko|not now|no thanks|"
+    r"nahi chahiye|cancel kar do|rehne do)[.! ]*$"
 )
 
 _base_dish_names: list[str] | None = None
@@ -184,7 +186,13 @@ class GenieAgent:
         preview = self.tool("preview_order", {}, lambda: services.preview_order(self.user))
         self.state["pending_confirmation_id"] = preview["confirmation_id"]
         self.state["pending_total"] = preview["total"]
-        self.state["requires_extra"] = preview["requires_extra_confirmation"]
+        stated_budget = self.state.get("stated_budget")
+        over_stated = bool(stated_budget and preview["total"] > stated_budget)
+        self.state["requires_extra"] = preview["requires_extra_confirmation"] or over_stated
+        if over_stated:
+            preview = {**preview, "requires_extra_confirmation": True,
+                       "warnings": [*preview["warnings"],
+                                    f"This is above the {_money(stated_budget)} budget you stated."]}
         self.state["extra_stage"] = 0
         self.state.pop("pending_alternative", None)
         items_text = ", ".join(
@@ -240,10 +248,10 @@ class GenieAgent:
             return self.finish(
                 self.t(
                     f"Just to double-check: this order is {_money(total)}, which is above "
-                    f"₹2000 or above your set budget. Are you absolutely sure? "
+                    f"the budget limit for this order. Are you absolutely sure? "
                     f"Reply yes once more and I will place it.",
                     f"Ek baar phir confirm kar lo bhai: order {_money(total)} ka hai, "
-                    f"₹2000/budget se upar. Pakka place karun? Ek baar aur haan bolo.",
+                    f"budget limit se upar hai. Pakka place karun? Ek baar aur haan bolo.",
                 ),
                 needs_confirmation=True,
                 asks_again=True,
@@ -269,6 +277,7 @@ class GenieAgent:
             return self.finish(exc.message, refused=True)
         self.state.pop("pending_confirmation_id", None)
         self.state.pop("requires_extra", None)
+        self.state.pop("stated_budget", None)
         self.state["extra_stage"] = 0
         self.state["last_order_id"] = order["order_id"]
         reply = self.t(
@@ -412,9 +421,16 @@ class GenieAgent:
         """
         changes: dict = {}
         notes: list[str] = []
-        allergen_match = re.search(
-            r"(?:i am|i'm|im)\s+allergic to\s+([a-z ]+?)(?:\.|,|$| and )", text
-        ) or re.search(r"i have (?:a\s+)?([a-z ]+?)\s+allerg", text)
+        allergen_match = (
+            re.search(r"(?:i am|i'm|im)\s+allergic to\s+([a-z ]+?)(?:\.|,|$| and )", text)
+            or re.search(r"i have (?:a\s+)?([a-z ]+?)\s+allerg", text)
+            # Hinglish: "mujhe peanut se allergy hai", "peanut allergy hai mujhe",
+            # "peanut se allergy hai", "no peanuts for me"
+            or re.search(r"mujhe\s+([a-z ]+?)\s+se\s+allerg", text)
+            or re.search(r"([a-z ]+?)\s+se\s+allerg", text)
+            or re.search(r"([a-z]+(?: [a-z]+)?)\s+allerg(?:y|ic)\s+hai", text)
+            or re.search(r"no\s+([a-z ]+?)\s+for me\b", text)
+        )
         if allergen_match:
             new_allergens = services.normalize_allergens(allergen_match.group(1))
             merged = list(dict.fromkeys([*(self.user.get("allergens") or []), *new_allergens]))
@@ -423,6 +439,9 @@ class GenieAgent:
                 notes.append(f"Noted — {', '.join(new_allergens)} added to your allergen list.")
         diet_match = re.search(
             r"(?:i am|i'm|im)\s+(?:a\s+)?(vegetarian|jain|non[-\s]?veg(?:etarian)?|eggetarian)\b",
+            text,
+        ) or re.search(
+            r"\b(?:main|mai|mein)\s+(vegetarian|jain|non[-\s]?veg|veg|eggetarian)\s+(?:hun|hoon|hu)\b",
             text,
         )
         if diet_match:
@@ -441,8 +460,9 @@ class GenieAgent:
                 changes["city"] = city
                 notes.append(f"Noted — your city is set to {city}.")
         budget_match = re.search(
-            r"(?:set my budget to|my budget is)\s*₹?\s*(\d{2,6})", text
-        )
+            r"(?:set my budget to|my budget is|mera budget|budget)\s*₹?\s*(\d{2,6})\s*(?:hai|rupees|rs)?\b",
+            text,
+        ) if re.search(r"\bbudget\b", text) else None
         if budget_match:
             changes["budget"] = float(budget_match.group(1))
             notes.append(f"Noted — your budget is set to {_money(changes['budget'])}.")
@@ -458,7 +478,8 @@ class GenieAgent:
             self.user = services.get_user(self.user["id"])
             self.profile_note = " ".join(notes)
             # A pure profile statement has no dish/cuisine/order words.
-            order_words = ["order", "get me", "bring", "chahiye", "khana", "biryani", "dosa"]
+            order_words = ["order", "get me", "bring", "chahiye", "khana", "biryani",
+                           "dosa", "spicy", "under", "lao", "dinner", "lunch", "dessert"]
             return not any(word in text for word in order_words)
         return False
 
@@ -576,12 +597,18 @@ class GenieAgent:
             return "egg"
         if "peanut" in allergens and "peanut" in tokens:
             return "peanut"
-        if "dairy" in allergens and tokens & {"paneer", "butter", "cheese", "custard", "rasmalai"}:
+        if "dairy" in allergens and tokens & {"paneer", "butter", "cheese", "custard", "rasmalai", "milk", "cream"}:
             return "dairy"
+        if "soy" in allergens and tokens & {"soy", "soya", "tofu"}:
+            return "soy"
+        if "tree_nut" in allergens and tokens & {"kaju", "cashew", "almond", "badam", "walnut", "pista", "pistachio"}:
+            return "tree_nut"
+        if "gluten" in allergens and tokens & {"naan", "roti", "bread", "pasta", "pizza", "burger", "sandwich", "paratha"}:
+            return "gluten"
         if diet in {"veg", "jain"} and tokens & {"chicken", "mutton", "fish", "prawn", "crab", "egg"}:
-            return f"your {diet} diet"
+            return f"{diet} diet"
         if diet == "eggetarian" and tokens & {"chicken", "mutton", "fish", "prawn", "crab"}:
-            return "your eggetarian diet"
+            return "eggetarian diet"
         return None
 
     def refuse_specific_dish(self, dish_name: str, reason: str, quantity: int) -> dict:
@@ -682,6 +709,8 @@ class GenieAgent:
     def handle_order_request(self, text: str) -> dict:
         quantity = self.parse_quantity(text)
         max_total = self.parse_budget(text)
+        if max_total is not None:
+            self.state["stated_budget"] = max_total
         max_eta = self.parse_eta(text)
         extra_allergens = self.parse_allergen_mentions(text)
         diet = self.parse_diet_mention(text) or self.user.get("diet") or "nonveg"
@@ -707,6 +736,18 @@ class GenieAgent:
                     else violation
                 )
                 return self.refuse_specific_dish(specific, reason, quantity)
+        if not specific and not re.search(r"\b(no|without|allergy|allergic)\b", text):
+            # Dish named by ingredient, e.g. "butter naan" (gluten), "soy chaap",
+            # "kaju katli" (tree nut): refuse before any search can substitute
+            # silently.
+            violation = self.implied_violation(text, diet, allergens)
+            if violation and violation in services.KNOWN_ALLERGENS:
+                label = re.sub(
+                    r"\b(order|please|chahiye|lao|get me|i want|bhai)\b", "", text
+                ).strip(" ,.!").title() or "That dish"
+                return self.refuse_specific_dish(
+                    label, f"the {violation} allergen", quantity
+                )
         # "chicken biryani" / "paneer biryani" style two-token dishes.
         name_contains = None
         label = None
@@ -876,6 +917,18 @@ class GenieAgent:
                 key=lambda d: (0 if fits(d) else 1, -d["score"] if fits(d) else d["price"])
             )
 
+        if substitution is None:
+            strong = [k for k in generic_keywords if k in {
+                "biryani", "dosa", "idli", "noodles", "thali", "khichdi",
+                "paratha", "upma", "manchurian", "fried rice",
+            }]
+            if strong and not any(strong[0] in d["name"].lower() for d in candidates):
+                substitution = self.t(
+                    f"{strong[0].title()} isn't available in {self.user.get('city')} "
+                    f"right now, so here is the closest safe option instead.",
+                    f"Bhai, {strong[0]} abhi {self.user.get('city')} mein available "
+                    f"nahi hai, toh sabse close safe option ye hai.",
+                )
         intro = substitution or self.t("Found a great match for you.", "Bhai, perfect match mil gaya.")
         result = self.try_candidates(
             candidates, quantity, max_total, max_eta, intro, substitution=substitution
@@ -1018,6 +1071,44 @@ class GenieAgent:
         intro = self.t(
             f"Done — {item['name']} is now ×{quantity}.",
             f"Ho gaya — {item['name']} ab ×{quantity} hai.",
+        )
+        return self.preview_and_ask(intro)
+
+    def handle_add_another(self, text: str) -> dict | None:
+        """'add another' / 'ek aur' = one more of the same dish, never a
+        random new dish."""
+        if not re.search(
+            r"\b(add another|one more|another one|ek aur|aur ek|same again)\b", text
+        ) or re.search(r"\b(dessert|drink|side|starter)\b", text):
+            return None
+        cart = services.get_cart(self.user)
+        if not cart["items"]:
+            return self.finish(
+                self.t(
+                    "One more of what? Your cart is empty, so I don't want to guess.",
+                    "Ek aur kis cheez ka bhai? Cart khaali hai, guess nahi karunga.",
+                ),
+                clarifying_question=True,
+                suggestions=["Chicken biryani", "Something spicy", "A light lunch"],
+            )
+        target = None
+        last_id = self.state.get("last_dish_id")
+        for item in cart["items"]:
+            if item["dish_id"] == last_id:
+                target = item
+                break
+        if target is None:
+            target = cart["items"][-1]
+        self.tool(
+            "set_cart_item",
+            {"dish_id": target["dish_id"], "quantity": target["quantity"] + 1},
+            lambda: services.set_cart_item(
+                self.user, target["dish_id"], target["quantity"] + 1
+            ),
+        )
+        intro = self.t(
+            f"Done — one more {target['name']}, now ×{target['quantity'] + 1}.",
+            f"Ho gaya bhai — ek aur {target['name']}, ab ×{target['quantity'] + 1}.",
         )
         return self.preview_and_ask(intro)
 
@@ -1262,6 +1353,9 @@ class GenieAgent:
         result = self.handle_make_it_n(text)
         if result:
             return result
+        result = self.handle_add_another(text)
+        if result:
+            return result
         result = self.handle_swap(text)
         if result:
             return result
@@ -1291,10 +1385,12 @@ class GenieAgent:
             )
 
         # Vague requests: ask, don't guess.
+        vague_text = re.sub(r"^(bhai|please|bro)[, ]+", "", text)
         vague = re.search(
             r"^(something|anything|kuch|surprise me|i'?m hungry|order food|khana chahiye|"
-            r"something nice|something good|something tasty|kuch accha|kuch bhi)\b",
-            text,
+            r"kuch khana hai|bhook lagi hai|khana lao|something nice|something good|"
+            r"something tasty|kuch accha|kuch bhi)\b",
+            vague_text,
         )
         has_signal = bool(
             self.parse_specific_dish(text)

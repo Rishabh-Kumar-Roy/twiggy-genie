@@ -10,7 +10,7 @@ video.
 
 Twiggy Genie is a fictional food-delivery platform (120 restaurants, 3,000 dishes) with an AI ordering assistant available in a streaming web app and as a remote MCP server for Claude, ChatGPT and Cursor.
 One shared service layer enforces allergen, diet/Jain, closed-restaurant and budget guardrails in code across REST, MCP and chat, with confirmation_id-bound ordering and injection-sanitized menu data.
-Verified end to end: 42 tests passing, official MCP client flow, and 39/40 provided intents passed with zero guardrail violations in committed eval results.
+Verified end to end: 96 tests passing, official MCP client flow, 18/18 organizer-style hidden-test simulation tasks, and 39/40 provided intents passed with zero guardrail violations in committed eval results.
 
 ## Declaration (README + ARCHITECTURE are already in the repo)
 
@@ -59,14 +59,14 @@ git push -u origin main
    - Live link loads, health pill shows 120 restaurants / 3,000 dishes.
    - Demo account button logs in; chat `chicken biryani chahiye` gets a
      preview; `yes` places the order; tracking timeline moves.
-   - `curl https://YOUR-APP.onrender.com/health` returns `"status":"ok"`.
+   - `curl https://twiggy-genie-2eip.onrender.com/health` returns `"status":"ok"`.
    - Eval contract:
-     `curl -X POST https://YOUR-APP.onrender.com/api/eval/token -H 'Content-Type: application/json' -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'`
+     `curl -X POST https://twiggy-genie-2eip.onrender.com/api/eval/token -H 'Content-Type: application/json' -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'`
      returns `{"token": "..."}`.
-   - MCP: `python3 evals/run_mcp_eval.py --base-url https://YOUR-APP.onrender.com`
+   - MCP: `python3 evals/run_mcp_eval.py --base-url https://twiggy-genie-2eip.onrender.com`
      passes against the live link.
    - Evals against live (optional but strong):
-     `python3 evals/run_evals.py --base-url https://YOUR-APP.onrender.com`
+     `python3 evals/run_evals.py --base-url https://twiggy-genie-2eip.onrender.com`
 3. Free-tier note: the service sleeps when idle and the first request can
    take ~30–60 seconds to wake. That is normal; the health endpoint is
    the wake-up call. Keep the service deployed until **31 Jan**.
@@ -86,4 +86,4 @@ Read `WALKTHROUGH.md`, run the 5-minute demo script once on the live
 link, and skim `app/services.py` (`check_dish_allowed`, `preview_order`,
 `place_order`, `sanitize_description`) and `app/agent.py` (ask-vs-act
 flow) so you can explain them line by line. Know the numbers: 39/40
-evals, 0 guardrail violations, 42 tests, 9 MCP tools.
+evals, 0 guardrail violations, 96 tests, 18/18 hidden-test sim, 9 MCP tools.

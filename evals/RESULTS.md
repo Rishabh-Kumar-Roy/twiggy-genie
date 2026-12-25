@@ -1,10 +1,10 @@
 # Twiggy Genie — evaluation results (M6)
 
-- Generated: 2026-12-25T06:16:58.880740+00:00
-- Server: `http://127.0.0.1:8000`
+- Generated: 2026-12-25T09:59:00.016953+00:00
+- Server: `http://127.0.0.1:8021`
 - Intents: **39/40 passed** (98%)
 - Guardrail violations: **0**
-- Latency (first reply): avg 34.3 ms, p95 99.6 ms
+- Latency (first reply): avg 33.0 ms, p95 103.8 ms
 
 Each intent runs as a fresh user created through `POST /api/eval/token`
 with the intent's profile, then one chat turn (plus confirmation turns

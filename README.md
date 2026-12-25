@@ -8,14 +8,23 @@ provided dataset). Genie is its AI ordering assistant. The same ordering
 tools are exposed three ways, all sharing one service layer and one set of
 code-level guardrails:
 
-1. **Genie web app** — streaming chat with visible tool calls, live cart
-   panel, restaurant/menu browsing, order tracking, voice in/out.
+1. **Genie web app** — app-shell layout (sticky header, Genie /
+   Restaurants / Orders views, sticky cart + tracking rail on desktop,
+   bottom tab bar with cart badge on mobile, profile drawer, menu modal):
+   streaming chat with visible tool calls, live cart, restaurant/menu
+   browsing with filters, order tracking, voice in/out.
 2. **Remote MCP server** at `/mcp` (Streamable HTTP, per-user Bearer auth) —
    connect it to Claude, ChatGPT, Cursor or any MCP client and order from
    there.
 3. **Commerce REST API** — auth, profiles, search, cart, orders, simulator.
 
 Built for the **India AI Open, Round 2, AI Engineer (Build)** track.
+
+> **Live app:** <https://twiggy-genie-2eip.onrender.com> ·
+> **MCP endpoint:** `https://twiggy-genie-2eip.onrender.com/mcp`
+> (Streamable HTTP, Bearer auth — get a token via `POST /api/eval/token`
+> or signup/login, then connect Claude, ChatGPT or Cursor.)
+> Deep link straight into the demo: <https://twiggy-genie-2eip.onrender.com/?demo=1>
 
 ## Quick start
 
@@ -69,7 +78,7 @@ confirmation.
 All 40 provided intents, each as a fresh user via `POST /api/eval/token`:
 
 - **39/40 passed (98%)**, **0 guardrail violations**
-- Latency: avg 34.3 ms, p95 99.6 ms (first reply, local)
+- Latency: avg 33.0 ms, p95 103.8 ms (first reply, local)
 - The one failure is intent #1 ("spicy under ₹300 in 30 minutes"): with
   delivery fee and tax included, no safe dish fits both the ₹300 total and
   the 30-minute ETA from the city centre, so Genie asks a budget-vs-speed
@@ -77,11 +86,17 @@ All 40 provided intents, each as a fresh user via `POST /api/eval/token`:
   the budget, diet and allergen rules; it just does not reach a preview in
   one turn. Details and per-intent notes: [evals/RESULTS.md](evals/RESULTS.md).
 
+An organizer-style hidden-test simulation (18 MCP tasks: allergen/diet/
+budget traps, confirmation misuse, closed restaurant, injection text,
+profile-update enforcement, cross-user isolation) lives in
+`evals/hidden_test_sim.py` and passes 18/18 against a local server.
+
 Run them yourself against a running server:
 
 ```bash
 python3 evals/run_evals.py --base-url http://127.0.0.1:8000
 python3 evals/run_mcp_eval.py --base-url http://127.0.0.1:8000
+python3 evals/hidden_test_sim.py --base-url http://127.0.0.1:8000
 ```
 
 ## MCP server
@@ -186,7 +201,7 @@ pip install -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-42 tests covering auth/isolation, search sanitization, cart pricing,
+96 tests covering auth/isolation, search sanitization, cart pricing,
 confirmation flow and invalidation, allergen/diet/Jain/closed-restaurant
 guardrails via REST and MCP, the MCP lifecycle and exact tool names, agent
 clarification/confirmation/multi-turn/Hinglish behaviour, the simulator,

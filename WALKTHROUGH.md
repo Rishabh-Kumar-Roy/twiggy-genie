@@ -17,11 +17,17 @@ placed without a confirmation the user actually saw priced."
 
 ## Demo script (5 minutes, in this order)
 
-1. Open the live link, click **Try the demo account** (Pune, peanut allergy).
+1. Open the live link (https://twiggy-genie-2eip.onrender.com), click
+   **Try the demo account** (Pune, peanut allergy). Point at the app shell:
+   Genie / Restaurants / Orders tabs up top, cart + latest-order rail on
+   the right, profile behind the name chip (drawer), bottom tab bar on
+   mobile. No storyboard scroll.
 2. Chat: `bhai, chicken biryani chahiye` → substitution disclosed (no
    Biryani restaurant in Pune), priced preview, tool trace visible.
    Expand the trace: search_dishes → add_to_cart → preview_order.
-3. Chat: `yes` → order placed, tracking timeline appears, live updates.
+3. Chat: `haan confirm kar do` → order placed (Hinglish confirmation is
+   parsed as confirmation, not a new order — regression-tested), tracking
+   timeline appears in the rail and under the Orders tab, live updates.
 4. Chat: `I want peanut chikki` → refusal in code + safe alternative.
    (Or browse a Desserts menu and click Add on Peanut Chikki — same refusal.)
 5. Chat: `something nice` → clarifying question, not a guess.
@@ -56,14 +62,19 @@ placed without a confirmation the user actually saw priced."
 - **`app/llm.py`** — optional. If an LLM key exists, it may rephrase
   Genie's reply, but only if every number and the confirmation question
   survive exactly. Default: off, and the app is fully functional without it.
-- **`static/`** — vanilla HTML/CSS/JS. Chat with streaming + tool trace,
-  cart, profile, browsing, tracking timeline, voice via Web Speech API.
-  No CDN, so nothing breaks in incognito.
+- **`static/`** — vanilla HTML/CSS/JS app shell: sticky header with view
+  tabs, Genie chat + sticky cart/tracking rail, Restaurants view with
+  filters and menu modal, Orders view, profile drawer, mobile bottom tab
+  bar with cart badge, toasts for guardrail refusals, voice via Web Speech
+  API. No CDN, so nothing breaks in incognito.
 - **`evals/run_evals.py`** — runs all 40 intents as fresh eval users and
   checks every `expect` field programmatically. **`run_mcp_eval.py`** —
   proves the MCP contract over raw HTTP.
-- **`tests/`** — 42 pytest tests: auth/isolation, guardrails via REST and
-  MCP, confirmation invalidation, MCP lifecycle, agent behaviour, SSE.
+- **`tests/`** — 96 pytest tests: auth/isolation, guardrails via REST and
+  MCP, confirmation invalidation, MCP lifecycle, agent behaviour incl.
+  adversarial language coverage (confirmation/cancel variants, Hinglish
+  profile statements, allergen traps for every allergen type, stated-
+  budget persistence), SSE.
 
 ## Likely questions, with grounded answers
 
@@ -178,8 +189,8 @@ you've actually reviewed. Read services.py and agent.py before the call.)*
 ## Numbers to remember
 
 - 120 restaurants, 3,000 dishes, 6 cities, 40 intents
-- Evals: 39/40 passed, 0 guardrail violations, avg 34.3 ms / p95 99.6 ms
-- Tests: 42 pytest tests, all passing
+- Evals: 39/40 passed, 0 guardrail violations, avg 33.0 ms / p95 103.8 ms; hidden-test simulation 18/18
+- Tests: 96 pytest tests, all passing
 - MCP: 9 exact tool names, official SDK client verified
 - Pricing: ₹40 delivery, free ≥ ₹499, 5% tax
 - Simulator: preparing 20s, on the way 90s, delivered 240s (env-tunable)

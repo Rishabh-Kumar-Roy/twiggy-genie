@@ -31,6 +31,58 @@ async function api(path, options = {}) {
   return data;
 }
 
+
+/* ---------------- app shell: views, drawer, toasts ---------------- */
+function switchView(view) {
+  document.body.dataset.view = view;
+  const section = view === "cart" ? "genie" : view;
+  ["genie", "restaurants", "orders"].forEach((name) => {
+    $("view-" + name).hidden = name !== section;
+  });
+  document.querySelectorAll("[data-view-btn]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.viewBtn === view);
+  });
+  if (view === "orders") refreshOrders();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+document.querySelectorAll("[data-view-btn]").forEach((btn) => {
+  btn.addEventListener("click", (event) => {
+    event.preventDefault();
+    switchView(btn.dataset.viewBtn);
+  });
+});
+
+function toast(message, kind = "") {
+  const box = $("toasts");
+  const el = document.createElement("div");
+  el.className = "toast" + (kind ? " toast-" + kind : "");
+  el.textContent = message;
+  box.appendChild(el);
+  setTimeout(() => el.remove(), 5200);
+}
+
+function openProfile() {
+  $("profile-drawer").hidden = false;
+  $("drawer-overlay").hidden = false;
+  $("profile-name").focus();
+}
+function closeProfile() {
+  $("profile-drawer").hidden = true;
+  $("drawer-overlay").hidden = true;
+}
+function closeMenu() {
+  $("menu-panel").hidden = true;
+  $("menu-overlay").hidden = true;
+}
+$("user-chip").addEventListener("click", openProfile);
+$("mobile-profile-btn").addEventListener("click", openProfile);
+$("profile-close").addEventListener("click", closeProfile);
+$("drawer-overlay").addEventListener("click", closeProfile);
+$("menu-overlay").addEventListener("click", closeMenu);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") { closeProfile(); closeMenu(); }
+});
+
 /* ---------------- health ---------------- */
 async function checkHealth() {
   try {
@@ -39,6 +91,7 @@ async function checkHealth() {
     pill.textContent = `● live · ${health.restaurants} restaurants · ${health.dishes} dishes`;
     pill.classList.add("pill-ok");
     $("mcp-endpoint").textContent = window.location.origin + "/mcp";
+    $("mcp-endpoint-footer").textContent = window.location.origin + "/mcp";
   } catch {
     $("health-pill").textContent = "service unreachable";
   }
@@ -61,7 +114,10 @@ async function onAuthed(data) {
   localStorage.setItem("twiggy_token", data.token);
   $("auth-panel").hidden = true;
   $("app").hidden = false;
+  $("mobile-nav").hidden = false;
+  $("cart-btn").hidden = false;
   $("logout-btn").hidden = false;
+  switchView(new URLSearchParams(window.location.search).get("view") || "genie");
   const chip = $("user-chip");
   chip.hidden = false;
   chip.textContent = `${data.profile.name || data.profile.email} · ${data.profile.city}`;
@@ -82,8 +138,12 @@ async function onAuthed(data) {
 function showAuth() {
   $("auth-panel").hidden = false;
   $("app").hidden = true;
+  $("mobile-nav").hidden = true;
+  $("cart-btn").hidden = true;
   $("logout-btn").hidden = true;
   $("user-chip").hidden = true;
+  closeProfile();
+  closeMenu();
 }
 
 $("tab-login").addEventListener("click", () => setAuthMode("login"));
@@ -153,6 +213,7 @@ $("profile-form").addEventListener("submit", async (event) => {
     const data = await api("/api/profile", { method: "PUT", body: JSON.stringify(payload) });
     state.profile = data.profile;
     $("profile-note").textContent = "Saved. Guardrails now use this profile everywhere — web, chat and MCP.";
+    toast("Profile saved. Guardrails now use it everywhere.", "success");
     $("user-chip").textContent = `${data.profile.name || data.profile.email} · ${data.profile.city}`;
     await refreshCart();
   } catch (err) {
@@ -345,10 +406,16 @@ async function refreshCart() {
 
 function renderCart(cart) {
   state.cart = cart;
+  const count = cart && cart.items ? cart.items.reduce((n, i) => n + i.quantity, 0) : 0;
+  ["cart-badge", "cart-badge-mobile"].forEach((id) => {
+    const badge = $(id);
+    badge.textContent = count;
+    badge.hidden = count === 0;
+  });
   const body = $("cart-body");
   const actions = $("cart-actions");
   if (!cart || !cart.items.length) {
-    body.innerHTML = '<p class="muted">Your cart is empty. Ask Genie for something tasty, or add from a menu below.</p>';
+    body.innerHTML = '<div class="empty-state"><strong>Your cart is empty</strong>Ask Genie for something tasty, or browse restaurants and add from a menu.</div>';
     actions.innerHTML = "";
     return;
   }
@@ -414,6 +481,7 @@ function renderCart(cart) {
         });
         state.preview = null;
         addMessage("genie", order.message);
+        toast(order.message, "success");
         await Promise.all([refreshCart(), refreshOrders()]);
         watchOrder(order.order_id);
       } catch (err) {
@@ -442,16 +510,15 @@ async function refreshOrders() {
   try {
     const data = await api("/api/orders");
     const body = $("orders-body");
+    const mini = $("tracking-mini");
     if (!data.orders.length) {
-      body.innerHTML = '<p class="muted">No orders yet.</p>';
+      body.innerHTML = '<div class="card empty-state"><strong>No orders yet</strong>Place one with Genie and live tracking will show up here.</div>';
+      mini.innerHTML = '<p class="muted">No orders yet. Your live tracking will appear here.</p>';
       return;
     }
-    body.innerHTML = data.orders
-      .slice(0, 3)
-      .map(
-        (order) => `
-        <div class="order-item" style="display:block">
-          <div style="display:flex;justify-content:space-between;gap:10px">
+    const orderHtml = (order, compact) => `
+        <div class="${compact ? "" : "order-card"}">
+          <div class="order-top">
             <strong>${esc(order.order_id)}</strong>
             <span class="badge ${order.status === "delivered" ? "badge-open" : ""}">${esc(order.status_label)}</span>
           </div>
@@ -462,16 +529,16 @@ async function refreshOrders() {
             ? `<button class="btn btn-ghost btn-small" data-advance="${order.order_id}">Simulate next stage</button>
                <button class="btn btn-ghost btn-small" data-watch="${order.order_id}">Live updates</button>`
             : ""}
-        </div>`
-      )
-      .join("");
-    body.querySelectorAll("[data-advance]").forEach((button) => {
+        </div>`;
+    body.innerHTML = data.orders.map((order) => orderHtml(order, false)).join("");
+    mini.innerHTML = orderHtml(data.orders[0], true);
+    document.querySelectorAll("[data-advance]").forEach((button) => {
       button.addEventListener("click", async () => {
         await api(`/api/orders/${button.dataset.advance}/advance`, { method: "POST", body: "{}" });
         refreshOrders();
       });
     });
-    body.querySelectorAll("[data-watch]").forEach((button) => {
+    document.querySelectorAll("[data-watch]").forEach((button) => {
       button.addEventListener("click", () => watchOrder(button.dataset.watch));
     });
   } catch { /* ignore */ }
@@ -511,6 +578,8 @@ async function browseRestaurants() {
   if (query) params.set("query", query);
   if (city) params.set("city", city);
   if (cuisine) params.set("cuisine", cuisine);
+  if ($("browse-rating").value) params.set("min_rating", $("browse-rating").value);
+  if ($("browse-price").value) params.set("max_price", $("browse-price").value);
   if ($("browse-veg").checked) params.set("veg_only", "true");
   if ($("browse-open").checked) params.set("open_only", "true");
   params.set("limit", "24");
@@ -522,22 +591,32 @@ async function browseRestaurants() {
       grid.innerHTML = '<p class="muted">No restaurants match. Try another city or cuisine.</p>';
       return;
     }
+    const artFor = (cuisine) => ({
+      "North Indian": 0, "Healthy": 1, "Biryani": 2, "Seafood": 3,
+      "Street Food": 4, "Desserts": 5, "South Indian": 6, "Chinese": 7,
+    }[cuisine] ?? 0);
     grid.innerHTML = data.restaurants
       .map(
         (r) => `
         <article class="restaurant">
-          <h3>${esc(r.name)}</h3>
-          <div>
-            <span class="badge ${r.is_open ? "badge-open" : "badge-closed"}">${r.is_open ? "Open" : "Closed"}</span>
-            <span class="badge">★ ${r.rating}</span>
-            <span class="badge">${esc(r.cuisine)}</span>
-            <span class="badge">${esc(r.city)}</span>
+          <div class="restaurant-art art-${artFor(r.cuisine)}" aria-hidden="true">
+            <span class="art-initial">${esc(r.name.charAt(0))}</span>
+            <span class="art-cuisine">${esc(r.cuisine)}</span>
           </div>
-          <p class="muted small" style="margin:0">${esc(r.description)}</p>
-          <div class="muted small">ETA ~${r.eta_minutes} min · ${r.distance_km} km · dishes from ${money(r.min_dish_price)}</div>
-          <button class="btn btn-secondary btn-small" data-menu="${r.id}" ${r.is_open ? "" : "disabled"}>
-            ${r.is_open ? "View menu" : "Closed"}
-          </button>
+          <div class="restaurant-body">
+            <h3>${esc(r.name)}</h3>
+            <div class="tags">
+              <span class="badge badge-rating">★ ${r.rating}</span>
+              <span class="badge ${r.is_open ? "badge-open" : "badge-closed"}">${r.is_open ? "Open" : "Closed"}</span>
+              <span class="badge">${esc(r.city)}</span>
+              <span class="badge">${"₹".repeat(r.price_band || 1)}</span>
+            </div>
+            <p class="muted small">${esc(r.description)}</p>
+            <div class="restaurant-meta">ETA ~${r.eta_minutes} min · ${r.distance_km} km · dishes from ${money(r.min_dish_price)}</div>
+            <button class="btn btn-secondary btn-small" data-menu="${r.id}" ${r.is_open ? "" : "disabled"}>
+              ${r.is_open ? "View menu" : "Closed"}
+            </button>
+          </div>
         </article>`
       )
       .join("");
@@ -557,8 +636,8 @@ async function showMenu(restaurantId) {
   const panel = $("menu-panel");
   const body = $("menu-body");
   panel.hidden = false;
+  $("menu-overlay").hidden = false;
   body.innerHTML = '<p class="muted">Loading menu…</p>';
-  panel.scrollIntoView({ behavior: "smooth", block: "start" });
   try {
     const data = await api(`/api/restaurants/${restaurantId}/menu`);
     $("menu-title").textContent = `${data.restaurant.name} · ${data.restaurant.cuisine} · ${data.restaurant.city}`;
@@ -578,7 +657,7 @@ async function showMenu(restaurantId) {
               ${dish.allergens.map((a) => `<span class="badge badge-unsafe">${esc(a)}</span>`).join("")}
             </div>
           </div>
-          <div style="text-align:right">
+          <div class="menu-price">
             <div><strong>${money(dish.price)}</strong></div>
             <button class="btn btn-primary btn-small" data-add="${dish.id}">Add</button>
           </div>
@@ -594,10 +673,12 @@ async function showMenu(restaurantId) {
           });
           state.preview = null;
           renderCart(data.cart);
+          toast(data.message, "success");
           addMessage("genie", data.message + (data.warnings.length ? " " + data.warnings.join(" ") : ""));
         } catch (err) {
           // Guardrail refusal, with the safe alternative if one exists.
           const alt = err.data && err.data.alternative;
+          toast(err.message, "error");
           addMessage(
             "genie",
             err.message +
@@ -612,13 +693,12 @@ async function showMenu(restaurantId) {
     body.innerHTML = `<p class="error">${esc(err.message)}</p>`;
   }
 }
-$("menu-close").addEventListener("click", () => {
-  $("menu-panel").hidden = true;
-});
+$("menu-close").addEventListener("click", closeMenu);
 
 /* ---------------- boot ---------------- */
 checkHealth();
 setAuthMode("login");
+const bootParams = new URLSearchParams(window.location.search);
 if (state.token) {
   api("/api/profile")
     .then((data) => onAuthed({ token: state.token, profile: data.profile }))
@@ -627,6 +707,10 @@ if (state.token) {
       localStorage.removeItem("twiggy_token");
       showAuth();
     });
+} else if (bootParams.get("demo") === "1") {
+  api("/api/auth/demo", { method: "POST", body: "{}" })
+    .then(onAuthed)
+    .catch(() => showAuth());
 } else {
   showAuth();
 }

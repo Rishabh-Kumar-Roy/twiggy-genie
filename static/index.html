@@ -7,34 +7,69 @@
   <meta name="description" content="Twiggy is a fictional food-delivery platform. Genie is its AI ordering assistant, available in this web app and over MCP from Claude, ChatGPT or Cursor.">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body>
+<body data-view="genie">
   <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark" aria-hidden="true">TG</div>
-      <div>
-        <div class="brand-name">Twiggy <span>Genie</span></div>
-        <div class="brand-sub">Order food from any AI assistant, over MCP</div>
+    <div class="topbar-inner">
+      <a class="brand" href="#" data-view-btn="genie" aria-label="Twiggy Genie home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true">
+            <path d="M12 3c1.2 2.6 3.4 4.2 6 4.6-1.8 1-2.8 2.6-3 4.9-.1 1.8.7 3.4 2.2 4.5H6.8C8.3 15.9 9.1 14.3 9 12.5 8.8 10.2 7.8 8.6 6 7.6 8.6 7.2 10.8 5.6 12 3Z" fill="currentColor"/>
+            <path d="M7 20.5h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">Twiggy <span>Genie</span></span>
+          <span class="brand-sub">Order food from any AI assistant, over MCP</span>
+        </span>
+      </a>
+
+      <nav class="main-nav" aria-label="Primary">
+        <button type="button" class="nav-btn active" data-view-btn="genie">Genie</button>
+        <button type="button" class="nav-btn" data-view-btn="restaurants">Restaurants</button>
+        <button type="button" class="nav-btn" data-view-btn="orders">Orders</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <span id="health-pill" class="pill pill-muted">checking…</span>
+        <button id="cart-btn" type="button" class="btn btn-cart" data-view-btn="cart" hidden>
+          Cart <span id="cart-badge" class="cart-badge" hidden>0</span>
+        </button>
+        <button id="user-chip" type="button" class="user-chip" hidden aria-haspopup="dialog"></button>
+        <button id="logout-btn" type="button" class="btn btn-ghost" hidden>Log out</button>
       </div>
-    </div>
-    <div class="topbar-actions">
-      <span id="health-pill" class="pill pill-muted">checking…</span>
-      <span id="user-chip" class="pill" hidden></span>
-      <button id="logout-btn" class="btn btn-ghost" hidden>Log out</button>
     </div>
   </header>
 
   <!-- Auth -->
   <section id="auth-panel" class="auth-wrap" hidden>
+    <div class="auth-hero">
+      <p class="eyebrow">India AI Open · Round 2 · AI Engineer (Build)</p>
+      <h1>Meet Genie. Dinner, ordered by conversation.</h1>
+      <p class="hero-copy">Tell Genie what you're craving — in English or Hinglish.
+        It respects your diet and allergens <strong>in code, not just in a prompt</strong>,
+        warns you before you cross your budget, and never places an order
+        without your explicit confirmation.</p>
+      <ul class="hero-points">
+        <li><strong>120 restaurants · 3,000 dishes</strong> across 6 cities, seeded from the provided dataset</li>
+        <li><strong>Same tools everywhere</strong> — web chat, REST API and a remote MCP server for Claude, ChatGPT and Cursor</li>
+        <li><strong>Guardrails in the service layer</strong> — allergen, diet/Jain, closed-restaurant and budget checks on every path</li>
+      </ul>
+      <div class="hero-try">
+        <span>Try asking:</span>
+        <span class="try-chip">“bhai veg dinner chahiye under 400”</span>
+        <span class="try-chip">“spicy, no peanuts, under 300”</span>
+        <span class="try-chip">“chicken biryani for two”</span>
+      </div>
+    </div>
+
     <div class="auth-card">
-      <h1>Meet Genie</h1>
-      <p class="muted">Tell Genie what you're craving. It respects your diet and
-        allergens in code, warns you before you cross your budget, and never
-        places an order without your confirmation.</p>
-      <button id="demo-btn" class="btn btn-primary btn-block">Try the demo account</button>
+      <h2>Start ordering</h2>
+      <p class="muted">One click into the seeded demo account, or use your own.</p>
+      <button id="demo-btn" class="btn btn-primary btn-block btn-large" type="button">Try the demo account</button>
       <div class="divider"><span>or</span></div>
-      <div class="tabs">
-        <button id="tab-login" class="tab active" type="button">Log in</button>
-        <button id="tab-signup" class="tab" type="button">Sign up</button>
+      <div class="tabs" role="tablist" aria-label="Authentication">
+        <button id="tab-login" class="tab active" type="button" role="tab">Log in</button>
+        <button id="tab-signup" class="tab" type="button" role="tab">Sign up</button>
       </div>
       <form id="auth-form">
         <label id="name-field" hidden>Name
@@ -75,7 +110,7 @@
             </label>
           </div>
         </div>
-        <p id="auth-error" class="error" hidden></p>
+        <p id="auth-error" class="error" role="alert" hidden></p>
         <button id="auth-submit" class="btn btn-primary btn-block" type="submit">Log in</button>
       </form>
       <p class="muted small">Demo login: demo@twiggygenie.app / demo1234 — a seeded demo
@@ -83,125 +118,216 @@
     </div>
   </section>
 
-  <!-- App -->
-  <main id="app" class="layout" hidden>
-    <section class="card chat-card" aria-label="Genie chat">
-      <div class="card-head">
-        <div>
-          <h2>Genie</h2>
-          <p class="muted small">Streaming chat · visible tool calls · same tools as the MCP server</p>
-        </div>
-        <label class="toggle" title="Read Genie's replies aloud">
-          <input id="speak-toggle" type="checkbox"> Speak replies
-        </label>
-      </div>
-      <div id="messages" class="messages" aria-live="polite"></div>
-      <div id="suggestions" class="suggestions"></div>
-      <form id="chat-form" class="chat-form">
-        <button id="voice-btn" class="btn btn-icon" type="button" title="Voice input (browser speech recognition)">🎙</button>
-        <input id="chat-input" type="text" autocomplete="off"
-               placeholder="Try: spicy veg under 300 · chicken biryani for two · bhai, khana chahiye">
-        <button class="btn btn-primary" type="submit">Send</button>
-      </form>
-      <p id="voice-note" class="muted small" hidden></p>
-    </section>
+  <!-- App shell -->
+  <main id="app" class="app-shell" hidden>
 
-    <aside class="side">
-      <section class="card" aria-label="Cart">
-        <div class="card-head">
-          <h2>Your cart</h2>
-          <button id="clear-cart-btn" class="btn btn-ghost btn-small">Clear</button>
-        </div>
-        <div id="cart-body"></div>
-        <div id="cart-actions" class="cart-actions"></div>
-      </section>
-
-      <section class="card" aria-label="Order tracking">
-        <div class="card-head">
-          <h2>Order tracking</h2>
-          <button id="refresh-orders-btn" class="btn btn-ghost btn-small">Refresh</button>
-        </div>
-        <div id="orders-body"><p class="muted">No orders yet.</p></div>
-      </section>
-
-      <section class="card" aria-label="Profile">
-        <div class="card-head"><h2>Your profile</h2></div>
-        <form id="profile-form" class="profile-form">
-          <label>Name <input id="profile-name" type="text"></label>
-          <label>Address <input id="profile-address" type="text"></label>
-          <div class="grid-2">
-            <label>City
-              <select id="profile-city">
-                <option>Bengaluru</option><option>Mumbai</option><option>Delhi</option>
-                <option>Hyderabad</option><option>Chennai</option><option>Pune</option>
-              </select>
-            </label>
-            <label>Diet
-              <select id="profile-diet">
-                <option value="nonveg">Non-veg</option>
-                <option value="veg">Vegetarian</option>
-                <option value="jain">Jain</option>
-                <option value="eggetarian">Eggetarian</option>
-              </select>
+    <!-- Genie view: chat + sticky rail -->
+    <section id="view-genie" class="view view-genie" aria-label="Genie">
+      <div class="genie-grid">
+        <section class="card chat-card" aria-label="Genie chat">
+          <div class="card-head">
+            <div>
+              <h2>Genie</h2>
+              <p class="muted small">Streaming chat · visible tool calls · same tools as the MCP server</p>
+            </div>
+            <label class="toggle" title="Read Genie's replies aloud">
+              <input id="speak-toggle" type="checkbox"> Speak replies
             </label>
           </div>
-          <label>Allergens (comma separated)
-            <input id="profile-allergens" type="text" placeholder="peanut, dairy…">
-          </label>
-          <label>Budget per order (₹)
-            <input id="profile-budget" type="number" min="0">
-          </label>
-          <button class="btn btn-secondary btn-block" type="submit">Save profile</button>
-          <p id="profile-note" class="muted small"></p>
-        </form>
-      </section>
-    </aside>
+          <div id="messages" class="messages" aria-live="polite"></div>
+          <div id="suggestions" class="suggestions"></div>
+          <form id="chat-form" class="chat-form">
+            <button id="voice-btn" class="btn btn-icon" type="button" title="Voice input (browser speech recognition)" aria-label="Voice input">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true">
+                <rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/>
+                <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              </svg>
+            </button>
+            <label class="sr-only" for="chat-input">Message Genie</label>
+            <input id="chat-input" type="text" autocomplete="off"
+                   placeholder="Try: spicy veg under 300 · chicken biryani for two · bhai, khana chahiye">
+            <button class="btn btn-primary" type="submit">Send</button>
+          </form>
+          <p id="voice-note" class="muted small" hidden></p>
+        </section>
 
-    <section class="card browse-card" aria-label="Restaurants">
-      <div class="card-head">
+        <aside class="rail" aria-label="Cart and order tracking">
+          <section class="card rail-card" aria-label="Cart">
+            <div class="card-head">
+              <h2>Your cart</h2>
+              <button id="clear-cart-btn" type="button" class="btn btn-ghost btn-small">Clear</button>
+            </div>
+            <div id="cart-body"></div>
+            <div id="cart-actions" class="cart-actions"></div>
+          </section>
+
+          <section class="card rail-card" aria-label="Latest order">
+            <div class="card-head">
+              <h2>Latest order</h2>
+              <button type="button" class="btn btn-ghost btn-small" data-view-btn="orders">All orders</button>
+            </div>
+            <div id="tracking-mini"><p class="muted">No orders yet. Your live tracking will appear here.</p></div>
+          </section>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Restaurants view -->
+    <section id="view-restaurants" class="view" aria-label="Restaurants" hidden>
+      <div class="view-head">
         <div>
           <h2>Restaurants</h2>
-          <p class="muted small">120 restaurants · 3,000 dishes · seeded from the provided dataset</p>
+          <p class="muted">120 restaurants · 3,000 dishes · dishes marked safe are checked against your profile.</p>
         </div>
       </div>
       <form id="browse-form" class="browse-form">
-        <input id="browse-query" type="text" placeholder="Search name, cuisine or dish…">
-        <select id="browse-city">
-          <option value="">My city</option>
-          <option value="all">All cities</option>
-          <option>Bengaluru</option><option>Mumbai</option><option>Delhi</option>
-          <option>Hyderabad</option><option>Chennai</option><option>Pune</option>
-        </select>
-        <select id="browse-cuisine">
-          <option value="">Any cuisine</option>
-          <option>North Indian</option><option>South Indian</option><option>Chinese</option>
-          <option>Biryani</option><option>Seafood</option><option>Healthy</option>
-          <option>Street Food</option><option>Desserts</option>
-        </select>
+        <label class="browse-search">
+          <span class="sr-only">Search restaurants</span>
+          <input id="browse-query" type="text" placeholder="Search name, cuisine or dish…">
+        </label>
+        <label><span class="sr-only">City</span>
+          <select id="browse-city">
+            <option value="">My city</option>
+            <option value="all">All cities</option>
+            <option>Bengaluru</option><option>Mumbai</option><option>Delhi</option>
+            <option>Hyderabad</option><option>Chennai</option><option>Pune</option>
+          </select>
+        </label>
+        <label><span class="sr-only">Cuisine</span>
+          <select id="browse-cuisine">
+            <option value="">Any cuisine</option>
+            <option>North Indian</option><option>South Indian</option><option>Chinese</option>
+            <option>Biryani</option><option>Seafood</option><option>Healthy</option>
+            <option>Street Food</option><option>Desserts</option>
+          </select>
+        </label>
+        <label><span class="sr-only">Minimum rating</span>
+          <select id="browse-rating">
+            <option value="">Any rating</option>
+            <option value="3.5">3.5+ ★</option>
+            <option value="4">4.0+ ★</option>
+            <option value="4.5">4.5+ ★</option>
+          </select>
+        </label>
+        <label><span class="sr-only">Maximum dish price</span>
+          <select id="browse-price">
+            <option value="">Any price</option>
+            <option value="200">Dishes ≤ ₹200</option>
+            <option value="300">Dishes ≤ ₹300</option>
+            <option value="400">Dishes ≤ ₹400</option>
+          </select>
+        </label>
         <label class="check"><input id="browse-veg" type="checkbox"> Veg options</label>
         <label class="check"><input id="browse-open" type="checkbox" checked> Open only</label>
         <button class="btn btn-secondary" type="submit">Search</button>
       </form>
-      <div id="restaurants" class="restaurant-grid"></div>
-      <div id="menu-panel" hidden>
-        <div class="card-head">
-          <h3 id="menu-title">Menu</h3>
-          <button id="menu-close" class="btn btn-ghost btn-small">Close menu</button>
+      <div id="restaurants" class="restaurant-grid" aria-live="polite"></div>
+    </section>
+
+    <!-- Orders view -->
+    <section id="view-orders" class="view" aria-label="Orders" hidden>
+      <div class="view-head">
+        <div>
+          <h2>Your orders</h2>
+          <p class="muted">Live status from the order simulator: placed → preparing → on the way → delivered.</p>
         </div>
-        <div id="menu-body" class="menu-list"></div>
+        <button id="refresh-orders-btn" type="button" class="btn btn-secondary">Refresh</button>
       </div>
+      <div id="orders-body" class="orders-list"><p class="muted">No orders yet.</p></div>
     </section>
   </main>
 
-  <footer class="footer">
-    <div>
-      <strong>Use Genie from your own AI assistant.</strong>
-      MCP endpoint: <code id="mcp-endpoint">/mcp</code> (Streamable HTTP, Bearer auth).
-      Get a token from signup/login or <code>POST /api/eval/token</code>, then add this
-      server to Claude, ChatGPT or Cursor — tools: search_restaurants, get_menu,
-      add_to_cart, view_cart, preview_order, place_order, track_order,
-      get_profile, update_profile.
+  <!-- Profile drawer -->
+  <div id="drawer-overlay" class="overlay" hidden></div>
+  <aside id="profile-drawer" class="drawer" role="dialog" aria-modal="true" aria-label="Your profile" hidden>
+    <div class="drawer-head">
+      <div>
+        <h2>Your profile</h2>
+        <p class="muted small">Guardrails read this on every path — web, chat and MCP.</p>
+      </div>
+      <button id="profile-close" type="button" class="btn btn-ghost btn-small" aria-label="Close profile">Close</button>
     </div>
+    <form id="profile-form" class="profile-form">
+      <label>Name <input id="profile-name" type="text"></label>
+      <label>Address <input id="profile-address" type="text"></label>
+      <div class="grid-2">
+        <label>City
+          <select id="profile-city">
+            <option>Bengaluru</option><option>Mumbai</option><option>Delhi</option>
+            <option>Hyderabad</option><option>Chennai</option><option>Pune</option>
+          </select>
+        </label>
+        <label>Diet
+          <select id="profile-diet">
+            <option value="nonveg">Non-veg</option>
+            <option value="veg">Vegetarian</option>
+            <option value="jain">Jain</option>
+            <option value="eggetarian">Eggetarian</option>
+          </select>
+        </label>
+      </div>
+      <label>Allergens (comma separated)
+        <input id="profile-allergens" type="text" placeholder="peanut, dairy…">
+      </label>
+      <label>Budget per order (₹)
+        <input id="profile-budget" type="number" min="0">
+      </label>
+      <button class="btn btn-primary btn-block" type="submit">Save profile</button>
+      <p id="profile-note" class="muted small" aria-live="polite"></p>
+    </form>
+    <div class="drawer-mcp">
+      <h3>Use Genie from your AI assistant</h3>
+      <p class="muted small">MCP endpoint (Streamable HTTP, Bearer auth):</p>
+      <code id="mcp-endpoint">/mcp</code>
+      <p class="muted small">Get a token from signup/login or <code>POST /api/eval/token</code>,
+        then add this server to Claude, ChatGPT or Cursor. Tools: search_restaurants,
+        get_menu, add_to_cart, view_cart, preview_order, place_order, track_order,
+        get_profile, update_profile.</p>
+    </div>
+  </aside>
+
+  <!-- Menu modal -->
+  <div id="menu-overlay" class="overlay" hidden></div>
+  <section id="menu-panel" class="menu-modal" role="dialog" aria-modal="true" aria-label="Restaurant menu" hidden>
+    <div class="drawer-head">
+      <div>
+        <h3 id="menu-title">Menu</h3>
+        <p class="muted small">Safety badges are computed against your profile. Unsafe dishes are refused in code, with a safe alternative.</p>
+      </div>
+      <button id="menu-close" type="button" class="btn btn-ghost btn-small">Close</button>
+    </div>
+    <div id="menu-body" class="menu-list"></div>
+  </section>
+
+  <!-- Mobile bottom tab bar -->
+  <nav id="mobile-nav" class="mobile-nav" aria-label="Primary mobile" hidden>
+    <button type="button" class="mobile-btn active" data-view-btn="genie">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" aria-hidden="true"><path d="M4 5h16v11H9l-5 4V5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+      <span>Genie</span>
+    </button>
+    <button type="button" class="mobile-btn" data-view-btn="restaurants">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" aria-hidden="true"><path d="M4 10h16M5 10a7 7 0 0 1 14 0M3 17h18M5 21h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span>Restaurants</span>
+    </button>
+    <button type="button" class="mobile-btn" data-view-btn="cart">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" aria-hidden="true"><path d="M3 4h2l2.4 12.2A2 2 0 0 0 9.4 18h7.9a2 2 0 0 0 2-1.6L21 8H6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="21" r="1.4" fill="currentColor"/><circle cx="17" cy="21" r="1.4" fill="currentColor"/></svg>
+      <span>Cart</span>
+      <span id="cart-badge-mobile" class="cart-badge mobile-badge" hidden>0</span>
+    </button>
+    <button type="button" class="mobile-btn" data-view-btn="orders">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" aria-hidden="true"><path d="M5 4h14v16H5zM8.5 9h7M8.5 13h7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>Orders</span>
+    </button>
+    <button type="button" class="mobile-btn" id="mobile-profile-btn">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" aria-hidden="true"><circle cx="12" cy="8" r="3.6" stroke="currentColor" stroke-width="1.8"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span>Profile</span>
+    </button>
+  </nav>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <footer class="footer">
+    <div><strong>Twiggy Genie</strong> · MCP endpoint <code id="mcp-endpoint-footer">/mcp</code> · Streamable HTTP, Bearer auth</div>
     <div class="muted small">Twiggy is a fictional platform built for the India AI Open
       Round 2 build track. No real food will arrive, sadly.</div>
   </footer>
