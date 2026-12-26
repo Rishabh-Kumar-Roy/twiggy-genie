@@ -27,6 +27,7 @@ WORD_NUMBERS = {
 HINGLISH_MARKERS = [
     "bhai", "chahiye", "khana", "lao", "bhej", "kar do", "kardo", "kitna",
     "accha", "kuch", "nahi", "haan", "theek", "matlab", "jaldi", "sasta",
+    "chatpata", "chatpati", "teekha", "mirchi",
 ]
 
 CUISINE_KEYWORDS = {
@@ -106,6 +107,7 @@ class GenieAgent:
         self.trace: list[dict] = []
         self.hinglish = False
         self.profile_note = ""
+        self.profile_changes: dict = {}
 
     # -- plumbing ---------------------------------------------------------
 
@@ -240,6 +242,15 @@ class GenieAgent:
         )
 
     def confirm_pending(self) -> dict:
+        # Last line of defence: if the profile/city changed after the
+        # preview (chat or MCP), never place a cart that no longer fits
+        # — fix it and re-preview instead.
+        if self._unsafe_cart_items():
+            self.profile_note = (
+                f"{self.profile_note} Your cart no longer fits your "
+                f"profile/city, so I fixed it before placing anything."
+            ).strip()
+            return self.reconcile_profile_change()
         confirmation_id = self.state.get("pending_confirmation_id")
         if not confirmation_id:
             return self.finish(
@@ -305,7 +316,7 @@ class GenieAgent:
         self.tool("clear_cart", {}, lambda: services.clear_cart(self.user))
         for key in ("pending_confirmation_id", "pending_alternative",
                     "pending_alternative_2", "stated_budget", "requires_extra",
-                    "pending_total"):
+                    "pending_total", "cart_diet", "mood_spicy", "swap_exclude"):
             self.state.pop(key, None)
         self.state["extra_stage"] = 0
         reply = self.t(
@@ -387,13 +398,22 @@ class GenieAgent:
 
     @staticmethod
     def parse_budget(text: str) -> float | None:
+        # "within/under 20 minutes" is an ETA, not a ₹20 budget.
+        not_minutes = r"(?!\s*(?:minutes?|mins?)\b)"
         match = re.search(
-            r"(?:under|below|within|max(?:imum)?|up\s?to|less than|ke andar|ke under)\s*₹?\s*(\d{2,5})",
+            r"(?:under|below|within|max(?:imum)?|up\s?to|less than|ke andar|ke under)"
+            r"\s*₹?\s*(\d{2,5})" + not_minutes,
             text,
         )
         if match:
             return float(match.group(1))
-        match = re.search(r"₹\s*(\d{2,5})\s*(?:ke andar|ke under|tak|mein|me)\b", text)
+        match = re.search(
+            r"₹?\s*(\d{2,5})\s*(?:ke andar|ke under|se kam|se zyada nahi|tak)\b",
+            text,
+        )
+        if match:
+            return float(match.group(1))
+        match = re.search(r"₹\s*(\d{2,5})\s*(?:mein|me)\b", text)
         if match:
             return float(match.group(1))
         match = re.search(r"\bbudget\s*(?:is\s*)?₹?\s*(\d{2,5})", text)
@@ -526,6 +546,7 @@ class GenieAgent:
             notes.append("Noted — delivery address updated.")
 
         if changes:
+            self.profile_changes = changes
             profile = self.tool(
                 "update_profile", changes, lambda: services.update_profile(self.user, changes)
             )
@@ -859,7 +880,15 @@ class GenieAgent:
             if keyword in text:
                 cuisine = name
                 break
-        spicy = bool(re.search(r"\bspicy\b|\bteekha\b|\bmirchi\b", text))
+        # "Chatpata" = tangy-spicy: same mood as spicy/teekha, never a
+        # generic request the agent has to guess at. It is a moderate
+        # heat though — spice level 3+, not the extra-hot floor of 4.
+        chatpata = bool(re.search(r"\bchatpat[ai]\b", text))
+        spicy = chatpata or bool(re.search(r"\bspicy\b|\bteekha\b|\bmirchi\b", text))
+        if spicy:
+            # Remember the mood so later refinements ("veg only", "sasta")
+            # replace with something equally chatpata, not something bland.
+            self.state["mood_spicy"] = True
         light = bool(re.search(r"\blight\b|\bhealthy\b|\bhalka\b", text))
         dessert = bool(re.search(r"\bdessert\b|\bsweet\b|\bmeetha\b", text))
         generic_keywords = [k for k in GENERIC_DISH_KEYWORDS if k in text]
@@ -942,7 +971,7 @@ class GenieAgent:
             if violation:
                 return self.refuse_specific_dish("Paneer Biryani", f"the {violation} allergen", quantity)
 
-        spice_min = 4 if spicy else None
+        spice_min = (3 if chatpata else 4) if spicy else None
         spice_max = 2 if light else None
         name_any = None
         keywords = list(generic_keywords)
@@ -1213,7 +1242,11 @@ class GenieAgent:
     def handle_make_it_n(self, text: str) -> dict | None:
         match = re.search(
             r"\bmake it\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b", text
-        ) or re.search(r"\b(\d+|two|three|four)\s+(?:kar do|kardo)\b", text)
+        ) or re.search(
+            r"\b(?:quantity\s+)?(\d+|ek|do|teen|char|paanch|one|two|three|four|five)"
+            r"\s+(?:plate\s+)?(?:kar do|kardo|rakho)\b",
+            text,
+        ) or re.search(r"\bsirf\s+(ek|one|1)\s+(?:hi\s+)?rakho\b", text)
         if not match:
             return None
         token = match.group(1)
@@ -1255,7 +1288,8 @@ class GenieAgent:
         """'add another' / 'ek aur' = one more of the same dish, never a
         random new dish."""
         if not re.search(
-            r"\b(add another|one more|another one|ek aur|aur ek|same again)\b", text
+            r"\b(add another|one more|another one|ek aur|aur ek|same again|"
+            r"ek plate aur|aur ek plate|one more plate)\b", text
         ) or re.search(r"\b(dessert|drink|side|starter)\b", text):
             return None
         cart = services.get_cart(self.user)
@@ -1289,6 +1323,73 @@ class GenieAgent:
         )
         return self.preview_and_ask(intro)
 
+    def handle_quantity_adjust(self, text: str) -> dict | None:
+        """'quantity badha do' / 'ek kam karo': ±1 on the current item,
+        never a new dish and never a guess on an empty cart."""
+        increase = re.search(
+            r"\b(quantity badha|badha do|badhao|increase (the )?quantity|"
+            r"quantity increase)\b", text
+        )
+        decrease = re.search(
+            r"\b(quantity kam|kam kar do|kam karo|ek kam|ek plate kam|"
+            r"reduce (the )?quantity|quantity reduce|quantity ghata)\b", text
+        )
+        if not increase and not decrease:
+            return None
+        if self.parse_specific_dish(text):
+            return None
+        cart = services.get_cart(self.user)
+        if not cart["items"]:
+            return self.finish(
+                self.t(
+                    "Your cart is empty, so there's no quantity to change. "
+                    "What would you like to eat?",
+                    "Cart khaali hai bhai, quantity change karne ko kuch "
+                    "hai hi nahi. Kya khana hai?",
+                ),
+                clarifying_question=True,
+                suggestions=self.default_suggestions(),
+            )
+        target = cart["items"][-1]
+        for item in cart["items"]:
+            if item["dish_id"] == self.state.get("last_dish_id"):
+                target = item
+                break
+        new_quantity = target["quantity"] + (1 if increase else -1)
+        if new_quantity <= 0:
+            self.tool(
+                "remove_cart_item",
+                {"dish_id": target["dish_id"]},
+                lambda: services.remove_cart_item(self.user, target["dish_id"]),
+            )
+            self.state.pop("pending_confirmation_id", None)
+            if services.get_cart(self.user)["items"]:
+                return self.preview_and_ask(self.t(
+                    f"Done — removed {target['name']}. Updated order:",
+                    f"Ho gaya bhai — {target['name']} hata diya. Updated order:",
+                ))
+            return self.finish(
+                self.t(
+                    f"Done — removed {target['name']}. Your cart is empty "
+                    f"now — what else would you like?",
+                    f"Ho gaya bhai — {target['name']} hata diya. Cart "
+                    f"khaali hai — aur kya chahiye?",
+                ),
+                clarifying_question=True,
+            )
+        self.tool(
+            "set_cart_item",
+            {"dish_id": target["dish_id"], "quantity": new_quantity},
+            lambda: services.set_cart_item(
+                self.user, target["dish_id"], new_quantity
+            ),
+        )
+        intro = self.t(
+            f"Done — {target['name']} is now ×{new_quantity}.",
+            f"Ho gaya bhai — {target['name']} ab ×{new_quantity} hai.",
+        )
+        return self.preview_and_ask(intro)
+
     def handle_remove(self, text: str) -> dict | None:
         if not re.search(r"\b(remove|delete|hata do|nikal do)\b", text):
             return None
@@ -1299,11 +1400,21 @@ class GenieAgent:
                 clarifying_question=True,
             )
         target = None
-        for item in cart["items"]:
-            tokens = [t for t in re.findall(r"[a-z]+", item["name"].lower()) if len(t) > 2]
-            if any(token in text for token in tokens):
-                target = item
-                break
+        if re.search(r"\b(dessert|meetha|sweet)\b", text):
+            for item in cart["items"]:
+                if any(n in item["name"].lower() for n in DESSERT_NAMES):
+                    target = item
+                    break
+        if target is None and re.search(
+            r"\b(last wala|ye wala|isko|ise|this one|that one)\b", text
+        ):
+            target = cart["items"][-1]
+        if target is None:
+            for item in cart["items"]:
+                tokens = [t for t in re.findall(r"[a-z]+", item["name"].lower()) if len(t) > 2]
+                if any(token in text for token in tokens):
+                    target = item
+                    break
         if target is None and len(cart["items"]) == 1:
             target = cart["items"][0]
         if target is None:
@@ -1331,16 +1442,1020 @@ class GenieAgent:
             clarifying_question=True,
         )
 
-    def handle_swap(self, text: str) -> dict | None:
-        if not re.search(r"\b(swap|replace|instead|change it|badal do)\b", text):
+    # -- constraint refinements: REPLACE, never add -------------------------
+    #
+    # Live bug (26 Dec): "chatpata khana" -> Butter Chicken; "veg only" ->
+    # Kadai Paneer ADDED beside the chicken; "sasta chahiye" -> bill went
+    # up. A constraint refinement is an edit to the existing cart, not a
+    # new order: violating items come out, a suitable replacement goes in,
+    # and a cheaper request must make the priced total go DOWN.
+
+    def _find_replacement(
+        self, item: dict, diet: str, max_unit_price: float | None = None,
+        must_lower_total_from: float | None = None,
+        extra_allergens: list[str] | None = None,
+        max_eta: int | None = None,
+        spice_min_floor: int | None = None,
+        spice_max: int | None = None,
+        name_contains_any: list[str] | None = None,
+        sort: str = "score",
+        exclude_extra: set[str] | None = None,
+    ) -> dict | None:
+        """Best substitute for one cart item: same mood (spice), safe for
+        the effective diet/allergens, optionally strictly cheaper."""
+        cart = services.get_cart(self.user)
+        exclude = {i["dish_id"] for i in cart["items"]} | (exclude_extra or set())
+        # An explicit spice ceiling/floor (kam teekha / aur teekha / light)
+        # overrides the remembered spicy mood; never relax it silently.
+        spicy = spice_max is None and spice_min_floor is None and (
+            bool(self.state.get("mood_spicy")) or item.get("spice_level", 0) >= 3
+        )
+        keywords = ["spicy", "masala", "kadai", "schezwan"] if spicy else []
+        # Prefer the same restaurant (one delivery, same kitchen style),
+        # then anywhere in the city; keep the spice floor first, relax it
+        # only if nothing chatpata exists. A diet replacement should also
+        # not quietly cost more than what it replaced: try at-or-below the
+        # old price first, relax only if nothing fits. For a faster ETA
+        # the whole city is searched first, sorted by ETA.
+        price_caps = (
+            [max_unit_price] if max_unit_price is not None
+            else [item["unit_price"], None]
+        )
+        restaurants = (
+            (None, item.get("restaurant_id")) if max_eta is not None
+            else (item.get("restaurant_id"), None)
+        )
+        if spice_min_floor is not None:
+            spice_attempts = [spice_min_floor]
+        elif spicy:
+            spice_attempts = [3, None]
+        else:
+            spice_attempts = [None]
+        attempts = []
+        for price_cap in price_caps:
+            for restaurant_id in restaurants:
+                for spice_min in spice_attempts:
+                    attempts.append((price_cap, restaurant_id, spice_min))
+        # A dessert is replaced by a dessert, not silently by a main.
+        if name_contains_any:
+            mains = name_contains_any
+        elif any(n in item["name"].lower() for n in DESSERT_NAMES):
+            mains = DESSERT_NAMES
+        else:
+            mains = [
+                "thali", "biryani", "dosa", "khichdi", "dal", "chole",
+                "paratha", "manchurian", "noodles", "paneer", "chicken",
+                "mutton", "fish", "prawn", "roll", "fried rice", "idli",
+            ]
+        seen: set[str] = set()
+        for price_cap, restaurant_id, spice_min in attempts:
+            candidates = services.find_dishes(
+                self.user,
+                keywords=keywords,
+                restaurant_id=restaurant_id,
+                diet=diet,
+                extra_allergens=extra_allergens,
+                spice_min=spice_min,
+                spice_max=spice_max,
+                max_price=price_cap,
+                max_eta=max_eta,
+                name_contains_any=mains,
+                exclude_dish_ids=exclude,
+                limit=25,
+                sort=sort,
+            )
+            for dish in candidates:
+                if dish["id"] in seen:
+                    continue
+                seen.add(dish["id"])
+                if max_unit_price is not None and dish["price"] >= max_unit_price:
+                    continue
+                if must_lower_total_from is not None:
+                    new_subtotal = (
+                        cart["subtotal"] - item["line_total"]
+                        + dish["price"] * item["quantity"]
+                    )
+                    # Losing free delivery can make a "cheaper" dish cost
+                    # more overall; only accept a genuinely lower total.
+                    if services.price_totals(new_subtotal)["total"] >= must_lower_total_from:
+                        continue
+                return dish
+        return None
+
+    def _replace_item(self, item: dict, dish: dict) -> None:
+        self.tool(
+            "remove_cart_item",
+            {"dish_id": item["dish_id"]},
+            lambda: services.remove_cart_item(self.user, item["dish_id"]),
+        )
+        self.tool(
+            "add_to_cart",
+            {"dish_id": dish["id"], "quantity": item["quantity"]},
+            lambda: services.add_to_cart(self.user, dish["id"], item["quantity"]),
+        )
+        self.state["last_dish_id"] = dish["id"]
+        self.state["last_restaurant_id"] = dish["restaurant_id"]
+        self.state.pop("pending_confirmation_id", None)
+
+    def _effective_diet(self) -> str:
+        """Strictest of the profile diet and a cart diet the user set
+        this conversation ("veg only" then "sasta" must stay veg)."""
+        rank = {"nonveg": 0, "eggetarian": 1, "veg": 2, "jain": 3}
+        profile = self.user.get("diet") or "nonveg"
+        cart_diet = self.state.get("cart_diet") or "nonveg"
+        return max((profile, cart_diet), key=lambda d: rank.get(d, 0))
+
+    def _has_order_signal(self, text: str) -> bool:
+        """A named dish/cuisine/mood means a new request, not a bare
+        constraint on the existing cart."""
+        return bool(
+            self.parse_specific_dish(text)
+            or any(k in text for k in GENERIC_DISH_KEYWORDS)
+            or any(k in text for k in CUISINE_KEYWORDS)
+            or re.search(
+                r"\b(spicy|chatpata|chatpati|teekha|light|halka|healthy|"
+                r"dessert|sweet|meetha)\b",
+                text,
+            )
+        )
+
+    def _unsafe_cart_items(self) -> list[dict]:
+        """Cart items that no longer fit the profile: diet, allergens,
+        or a restaurant in a different city than the user now is."""
+        cart = services.get_cart(self.user)
+        if not cart["items"]:
+            return []
+        conn = db.connect()
+        try:
+            cities = {
+                row["id"]: row["city"]
+                for row in conn.execute("SELECT id, city FROM restaurants").fetchall()
+            }
+        finally:
+            conn.close()
+        diet = self.user.get("diet") or "nonveg"
+        allergens = self.user.get("allergens") or []
+        return [
+            item for item in cart["items"]
+            if not services.diet_ok(item, diet)
+            or services.allergen_conflicts(item, allergens)
+            or cities.get(item["restaurant_id"]) != self.user.get("city")
+        ]
+
+    def _replace_violating(
+        self, violating: list[dict], diet: str,
+        extra_allergens: list[str] | None = None,
+    ) -> tuple[list[tuple[str, str]], list[str]]:
+        replaced, unreplaced = [], []
+        for item in violating:
+            dish = self._find_replacement(
+                item, diet, extra_allergens=extra_allergens
+            )
+            if dish is None:
+                self.tool(
+                    "remove_cart_item",
+                    {"dish_id": item["dish_id"]},
+                    lambda i=item: services.remove_cart_item(self.user, i["dish_id"]),
+                )
+                self.state.pop("pending_confirmation_id", None)
+                unreplaced.append(item["name"])
+            else:
+                self._replace_item(item, dish)
+                replaced.append((item["name"], dish["name"]))
+        return replaced, unreplaced
+
+    def _lower_cart_to_budget(self, budget: float) -> dict:
+        """Swap/reduce the priciest lines until the priced total fits
+        the budget or nothing cheaper exists. Every step lowers the
+        total; nothing is ever added."""
+        swaps, removed, reduced = [], [], []
+        for _ in range(12):
+            cart = services.get_cart(self.user)
+            if not cart["items"] or cart["total"] <= budget:
+                break
+            item = max(cart["items"], key=lambda i: i["line_total"])
+            other = cart["subtotal"] - item["line_total"]
+            allowed = (budget - 40) / 1.05
+            if budget / 1.05 >= 499:  # free-delivery zone
+                allowed = max(allowed, budget / 1.05)
+            target_unit = (allowed - other) / max(item["quantity"], 1)
+            cap = (
+                min(item["unit_price"], target_unit + 0.01)
+                if target_unit > 0 else item["unit_price"]
+            )
+            dish = self._find_replacement(
+                item, self._effective_diet(), max_unit_price=cap,
+                must_lower_total_from=cart["total"],
+            )
+            if dish is None and item["quantity"] > 1:
+                # No dish is cheap enough per plate: one plate fewer
+                # beats a chain of stepwise swaps.
+                pass
+            elif dish is None and cap < item["unit_price"]:
+                dish = self._find_replacement(
+                    item, self._effective_diet(),
+                    max_unit_price=item["unit_price"],
+                    must_lower_total_from=cart["total"],
+                )
+            if dish is not None:
+                self._replace_item(item, dish)
+                swaps.append((item["name"], dish["name"]))
+            elif item["quantity"] > 1:
+                self.tool(
+                    "set_cart_item",
+                    {"dish_id": item["dish_id"], "quantity": item["quantity"] - 1},
+                    lambda i=item: services.set_cart_item(
+                        self.user, i["dish_id"], i["quantity"] - 1
+                    ),
+                )
+                self.state.pop("pending_confirmation_id", None)
+                reduced.append(item["name"])
+            elif len(cart["items"]) > 1:
+                self.tool(
+                    "remove_cart_item",
+                    {"dish_id": item["dish_id"]},
+                    lambda i=item: services.remove_cart_item(self.user, i["dish_id"]),
+                )
+                self.state.pop("pending_confirmation_id", None)
+                removed.append(item["name"])
+            else:
+                break
+        return {"swaps": swaps, "removed": removed, "reduced": reduced}
+
+    def reconcile_profile_change(self) -> dict:
+        """A pure profile statement ("peanut allergy hai", "main Mumbai
+        mein hun", "main veg hun", "mera budget 200 hai") with a cart:
+        the cart must be made to fit the new profile — unsafe or
+        wrong-city items are replaced, an over-budget cart is lowered —
+        never left stale behind a pending confirmation."""
+        cart = services.get_cart(self.user)
+        if not cart["items"]:
+            return self.finish(
+                self.t("Anything you'd like to order now?", "Ab kuch order karna hai?"),
+                clarifying_question=True,
+                suggestions=self.default_suggestions(),
+            )
+        replaced, unreplaced = self._replace_violating(
+            self._unsafe_cart_items(), self._effective_diet()
+        )
+        budget = self.profile_changes.get("budget")
+        lowered = {"swaps": [], "removed": [], "reduced": []}
+        if budget and services.get_cart(self.user)["total"] > float(budget):
+            self.state["stated_budget"] = float(budget)
+            lowered = self._lower_cart_to_budget(float(budget))
+        if not services.get_cart(self.user)["items"]:
+            gone = unreplaced + lowered["removed"]
+            return self.finish(
+                self.t(
+                    f"I removed {', '.join(gone)} because it no longer fits "
+                    f"your updated profile, and I couldn't find a safe "
+                    f"replacement nearby, so your cart is empty. What would "
+                    f"you like instead?",
+                    f"{', '.join(gone)} hata diya bhai, kyunki wo tumhare "
+                    f"updated profile se match nahi karta, aur safe "
+                    f"replacement nahi mila, cart khaali hai. Kya chahiye?",
+                ),
+                clarifying_question=True,
+                suggestions=self.default_suggestions(),
+            )
+        parts_en, parts_hi = [], []
+        if replaced:
+            parts_en.append(
+                "Replaced " + "; ".join(f"{o} → {n}" for o, n in replaced)
+                + " so your cart fits your updated profile."
+            )
+            parts_hi.append(
+                "; ".join(f"{o} ki jagah {n}" for o, n in replaced)
+                + " kar diya, taaki cart tumhare updated profile se match kare."
+            )
+        if unreplaced:
+            parts_en.append(
+                f"Removed {', '.join(unreplaced)} — no safe replacement nearby."
+            )
+            parts_hi.append(
+                f"{', '.join(unreplaced)} hata diya — safe replacement nahi mila."
+            )
+        if lowered["swaps"] or lowered["removed"] or lowered["reduced"]:
+            total = services.get_cart(self.user)["total"]
+            fits = total <= float(budget)
+            parts_en.append(
+                f"Adjusted the cart toward your {_money(budget)} budget; "
+                f"total is now {_money(total)}"
+                + ("." if fits else ", the lowest I could get it.")
+            )
+            parts_hi.append(
+                f"Cart ko tumhare {_money(budget)} budget ke hisaab se adjust "
+                f"kar diya; total ab {_money(total)} hai"
+                + ("." if fits else ", isse kam nahi ho paya.")
+            )
+        if not parts_en:
+            parts_en.append("Your cart still fits your updated profile.")
+            parts_hi.append("Cart tumhare updated profile se ab bhi match karta hai.")
+        intro = self.t(
+            " ".join(parts_en) + " Updated order:",
+            " ".join(parts_hi) + " Updated order:",
+        )
+        return self.preview_and_ask(intro)
+
+    def remove_unsafe_for_new_order(self) -> None:
+        """Profile changed inside an order request: drop cart items that
+        no longer fit before the new dish is added beside them."""
+        unsafe = self._unsafe_cart_items()
+        for item in unsafe:
+            self.tool(
+                "remove_cart_item",
+                {"dish_id": item["dish_id"]},
+                lambda i=item: services.remove_cart_item(self.user, i["dish_id"]),
+            )
+        if unsafe:
+            self.state.pop("pending_confirmation_id", None)
+            names = ", ".join(i["name"] for i in unsafe)
+            self.profile_note = (
+                f"{self.profile_note} Removed {names} from your cart — "
+                f"it no longer fits your updated profile."
+            ).strip()
+
+    def handle_budget_refinement(self, text: str) -> dict | None:
+        """'sirf 200 ke andar' with a cart: lower the existing cart to
+        fit — never add another item beside it."""
+        budget = self.parse_budget(text)
+        if budget is None or self._has_order_signal(text):
             return None
         cart = services.get_cart(self.user)
-        if cart["items"]:
-            last = cart["items"][-1]
+        if not cart["items"]:
+            return None  # empty cart: normal order flow finds a dish
+        self.state["stated_budget"] = budget
+        if cart["total"] <= budget:
+            return self.preview_and_ask(self.t(
+                f"Your cart is already within {_money(budget)} — nothing "
+                f"added. Updated order:",
+                f"Cart pehle se {_money(budget)} ke andar hai bhai — kuch "
+                f"add nahi kiya. Updated order:",
+            ))
+        old_total = cart["total"]
+        result = self._lower_cart_to_budget(budget)
+        new_cart = services.get_cart(self.user)
+        if not new_cart["items"]:
+            return self.finish(
+                self.t(
+                    f"Nothing safe fits within {_money(budget)}, so I "
+                    f"cleared the over-budget items and your cart is empty. "
+                    f"Want to raise the budget a little?",
+                    f"{_money(budget)} ke andar kuch safe nahi mila bhai, "
+                    f"toh over-budget items hata diye, cart khaali hai. "
+                    f"Budget thoda badhaun?",
+                ),
+                clarifying_question=True,
+                suggestions=self.default_suggestions(),
+            )
+        changes_en = "; ".join(
+            [f"{o} → {n}" for o, n in result["swaps"]]
+            + [f"removed {n}" for n in result["removed"]]
+            + [f"reduced {n} by one" for n in result["reduced"]]
+        )
+        changes_hi = "; ".join(
+            [f"{o} ki jagah {n}" for o, n in result["swaps"]]
+            + [f"{n} hata diya" for n in result["removed"]]
+            + [f"{n} ek kam kar diya" for n in result["reduced"]]
+        )
+        if new_cart["total"] <= budget:
+            intro = self.t(
+                f"Done — within {_money(budget)} now ({changes_en}). Total "
+                f"went from {_money(old_total)} to {_money(new_cart['total'])}. "
+                f"Updated order:",
+                f"Ho gaya bhai — ab {_money(budget)} ke andar hai "
+                f"({changes_hi}). Total {_money(old_total)} se "
+                f"{_money(new_cart['total'])} ho gaya. Updated order:",
+            )
+        else:
+            intro = self.t(
+                f"Honestly, I couldn't get it under {_money(budget)} — "
+                f"the lowest safe cart is {_money(new_cart['total'])} "
+                f"({changes_en or 'no cheaper replacement exists'}), down "
+                f"from {_money(old_total)}. I haven't added anything. "
+                f"Updated order:",
+                f"Sach bolun bhai, {_money(budget)} ke andar nahi ho paya — "
+                f"sabse kam safe total {_money(new_cart['total'])} hai "
+                f"({changes_hi or 'isse sasta replacement nahi hai'}), "
+                f"{_money(old_total)} se kam. Kuch add nahi kiya. "
+                f"Updated order:",
+            )
+        return self.preview_and_ask(intro)
+
+    def handle_faster_refinement(self, text: str) -> dict | None:
+        """'jaldi chahiye' / '20 minute mein' with a cart: swap the
+        slowest item for a faster one — never add a second item."""
+        target_eta = self.parse_eta(text)
+        if target_eta is None and not re.search(
+            r"\b(jaldi|fastest|fast|quick|quickly|eta kam)\b", text
+        ):
+            return None
+        if self._has_order_signal(text):
+            return None
+        cart = services.get_cart(self.user)
+        if not cart["items"]:
+            # Empty cart + "jaldi": the fastest safe main, not a generic
+            # pick that ignores the urgency.
+            candidates = services.find_dishes(
+                self.user,
+                diet=self._effective_diet(),
+                max_eta=target_eta,
+                name_contains_any=MEAL_NAMES,
+                limit=5,
+                sort="eta",
+            )
+            if not candidates:
+                return None
+            dish = candidates[0]
+            self.tool(
+                "add_to_cart",
+                {"dish_id": dish["id"], "quantity": 1},
+                lambda: services.add_to_cart(self.user, dish["id"], 1),
+            )
+            self.state["last_dish_id"] = dish["id"]
+            self.state["last_restaurant_id"] = dish["restaurant_id"]
+            return self.preview_and_ask(self.t(
+                f"Fastest safe option for you is {dish['name']}, about "
+                f"{dish['eta_minutes']} minutes. Updated order:",
+                f"Tumhare liye sabse fast safe option {dish['name']} hai "
+                f"bhai, lagbhag {dish['eta_minutes']} minute. Updated order:",
+            ))
+        if target_eta is not None and cart["eta_minutes"] <= target_eta:
+            return self.preview_and_ask(self.t(
+                f"Already fast — about {cart['eta_minutes']} minutes, "
+                f"within your {target_eta}. Nothing added. Updated order:",
+                f"Pehle se fast hai bhai — lagbhag {cart['eta_minutes']} "
+                f"minute, tumhare {target_eta} ke andar. Kuch add nahi "
+                f"kiya. Updated order:",
+            ))
+        old_eta, old_total = cart["eta_minutes"], cart["total"]
+        swaps = []
+        for _ in range(6):
+            cart = services.get_cart(self.user)
+            goal = target_eta if target_eta is not None else cart["eta_minutes"] - 1
+            if cart["eta_minutes"] <= goal or goal < 1:
+                break
+            conn = db.connect()
+            try:
+                rows = {
+                    row["id"]: dict(row)
+                    for row in conn.execute("SELECT * FROM restaurants").fetchall()
+                }
+            finally:
+                conn.close()
+            slowest = max(
+                cart["items"],
+                key=lambda i: services.eta_minutes(
+                    self.user, rows[i["restaurant_id"]], i["prep_minutes"]
+                ),
+            )
+            dish = self._find_replacement(
+                slowest, self._effective_diet(), max_eta=goal, sort="eta"
+            )
+            if dish is None and target_eta is not None:
+                # Can't hit the target: take the fastest available instead
+                # and say so honestly below.
+                dish = self._find_replacement(
+                    slowest, self._effective_diet(),
+                    max_eta=cart["eta_minutes"] - 1, sort="eta",
+                )
+            if dish is None:
+                break
+            self._replace_item(slowest, dish)
+            swaps.append((slowest["name"], dish["name"]))
+        new_cart = services.get_cart(self.user)
+        if not swaps:
+            return self.finish(
+                self.t(
+                    f"Honestly, I couldn't find anything faster — this is "
+                    f"already the quickest safe option at about "
+                    f"{old_eta} minutes, so I haven't changed or added "
+                    f"anything. Shall I place this order?",
+                    f"Sach bolun bhai, isse fast kuch nahi mila — yehi "
+                    f"sabse quick safe option hai, lagbhag {old_eta} minute, "
+                    f"toh kuch change ya add nahi kiya. Order place karun?",
+                ),
+                needs_confirmation=bool(self.state.get("pending_confirmation_id")),
+                clarifying_question=True,
+                suggestions=["Yes, place it", "Cancel"],
+            )
+        swap_en = "; ".join(f"{o} → {n}" for o, n in swaps)
+        swap_hi = "; ".join(f"{o} ki jagah {n}" for o, n in swaps)
+        missed = target_eta is not None and new_cart["eta_minutes"] > target_eta
+        intro = self.t(
+            f"Done — faster now ({swap_en}). ETA went from about {old_eta} "
+            f"to {new_cart['eta_minutes']} minutes"
+            + (f"; honestly, {target_eta} minutes wasn't possible." if missed else ".")
+            + f" Total {_money(old_total)} → {_money(new_cart['total'])}. "
+            f"Updated order:",
+            f"Ho gaya bhai — ab fast hai ({swap_hi}). ETA lagbhag {old_eta} "
+            f"se {new_cart['eta_minutes']} minute ho gaya"
+            + (f"; sach bolun, {target_eta} minute possible nahi tha." if missed else ".")
+            + f" Total {_money(old_total)} → {_money(new_cart['total'])}. "
+            f"Updated order:",
+        )
+        return self.preview_and_ask(intro)
+
+    def handle_relaxation(self, text: str) -> dict | None:
+        """'non-veg chalega' relaxes a constraint — it is not an order
+        to add a non-veg dish beside the veg one."""
+        if not re.search(r"\b(chalega|chalegi|allowed hai|ok hai)\b", text):
+            return None
+        if re.search(r"\b(non[-\s]?veg|chicken|mutton)\b", text):
+            relaxed, label = "nonveg", "non-veg"
+        elif re.search(r"\begg\b", text):
+            relaxed, label = "eggetarian", "egg"
+        elif re.search(r"\bveg\b", text):
+            relaxed, label = "veg", "veg"
+        else:
+            return None
+        if self.parse_specific_dish(text):
+            return None
+        cart = services.get_cart(self.user)
+        if not cart["items"]:
+            return None
+        if relaxed == "nonveg":
+            self.state.pop("cart_diet", None)
+        else:
+            self.state["cart_diet"] = relaxed
+        intro = self.t(
+            f"Okay — {label} is fine now. I haven't added anything; your "
+            f"current cart stays as it is. Want me to swap it for a "
+            f"{label} option, or keep this? Updated order:",
+            f"Theek hai bhai — ab {label} chalega. Kuch add nahi kiya, "
+            f"cart waisa hi hai. {label} option se swap karun ya yahi "
+            f"rakhein? Updated order:",
+        )
+        return self.preview_and_ask(intro)
+
+    def handle_allergen_refinement(self, text: str) -> dict | None:
+        """'no peanut' / 'peanut nahi chahiye' with a cart: the allergen
+        item comes out and is replaced — never left in, never added to."""
+        if re.search(
+            r"\b(bina|without|no)\s+(pyaaz|pyaz|onion|lasan|lehsun|garlic)\b",
+            text,
+        ) and not self.parse_specific_dish(text):
+            # The menu data has no onion/garlic field, so this cannot be
+            # verified dish-by-dish; say so instead of guessing or adding.
+            cart = services.get_cart(self.user)
+            if cart["items"]:
+                return self.preview_and_ask(self.t(
+                    "Honestly, my menu data doesn't list onion/garlic per "
+                    "dish, so I can't guarantee that — I haven't changed "
+                    "or added anything. Jain-friendly dishes are the "
+                    "closest safe bet; say 'Jain only' and I'll swap. "
+                    "Updated order:",
+                    "Sach bolun bhai, mere menu data mein onion/garlic "
+                    "dish-wise nahi hai, toh guarantee nahi de sakta — kuch "
+                    "change ya add nahi kiya. Jain-friendly sabse close "
+                    "safe option hai; 'Jain only' bolo toh swap kar dunga. "
+                    "Updated order:",
+                ))
+            return self.finish(
+                self.t(
+                    "My menu data doesn't list onion/garlic per dish, so I "
+                    "can't guarantee that. Jain-friendly dishes are the "
+                    "closest safe bet — shall I find a Jain option?",
+                    "Bhai, menu data mein onion/garlic dish-wise nahi hai, "
+                    "toh guarantee nahi de sakta. Jain-friendly sabse close "
+                    "safe hai — Jain option dhoondhun?",
+                ),
+                clarifying_question=True,
+                suggestions=["Jain only", "Something spicy", "A light lunch"],
+            )
+        mentions = self.parse_allergen_mentions(text)
+        if not mentions:
+            return None
+        # An allergen mentioned inside a real order request ("veg dinner
+        # chahiye under 400, peanut allergy hai") must still order.
+        order_intent = self._has_order_signal(text) or bool(
+            re.search(r"\b(dinner|lunch|breakfast|under|budget)\b", text)
+        )
+        cart = services.get_cart(self.user)
+        if not cart["items"]:
+            if order_intent:
+                return None
+            return self.finish(
+                self.t(
+                    f"Noted — no {', '.join(mentions)}. What would you like "
+                    f"to eat? I'll keep it free of that.",
+                    f"Samajh gaya bhai — {', '.join(mentions)} nahi. Kya "
+                    f"khana hai? Usi hisaab se safe dhoondhunga.",
+                ),
+                clarifying_question=True,
+                suggestions=self.default_suggestions(),
+            )
+        violating = [
+            i for i in cart["items"]
+            if services.allergen_conflicts(i, mentions)
+        ]
+        if not violating:
+            if order_intent:
+                return None
+            return self.preview_and_ask(self.t(
+                f"Your cart is already free of {', '.join(mentions)} — "
+                f"nothing to remove, nothing added. Updated order:",
+                f"Cart mein pehle se {', '.join(mentions)} nahi hai bhai — "
+                f"kuch hatana nahi, kuch add bhi nahi kiya. Updated order:",
+            ))
+        if self._has_order_signal(text):
+            # New dish named too: drop the unsafe item, then order flow
+            # adds the named (safe) dish — it must not sit beside it.
+            for item in violating:
+                self.tool(
+                    "remove_cart_item",
+                    {"dish_id": item["dish_id"]},
+                    lambda i=item: services.remove_cart_item(self.user, i["dish_id"]),
+                )
+            self.state.pop("pending_confirmation_id", None)
+            names = ", ".join(i["name"] for i in violating)
+            self.profile_note = (
+                f"{self.profile_note} Removed {names} from your cart — "
+                f"it contains {', '.join(mentions)}."
+            ).strip()
+            return None
+        replaced, unreplaced = self._replace_violating(
+            violating, self._effective_diet(), extra_allergens=mentions
+        )
+        if not services.get_cart(self.user)["items"]:
+            return self.finish(
+                self.t(
+                    f"Removed {', '.join(unreplaced)} because it contains "
+                    f"{', '.join(mentions)}, and I couldn't find a safe "
+                    f"replacement nearby, so your cart is empty. What else "
+                    f"would you like?",
+                    f"{', '.join(unreplaced)} hata diya bhai, usme "
+                    f"{', '.join(mentions)} tha, aur safe replacement nahi "
+                    f"mila, cart khaali hai. Aur kya chahiye?",
+                ),
+                clarifying_question=True,
+                suggestions=self.default_suggestions(),
+            )
+        swap_en = "; ".join(f"{o} → {n}" for o, n in replaced)
+        swap_hi = "; ".join(f"{o} ki jagah {n}" for o, n in replaced)
+        extra_en = (
+            f" Removed {', '.join(unreplaced)} with no safe replacement."
+            if unreplaced else ""
+        )
+        extra_hi = (
+            f" {', '.join(unreplaced)} hata diya, safe replacement nahi mila."
+            if unreplaced else ""
+        )
+        intro = self.t(
+            f"Done — no {', '.join(mentions)} now. Replaced {swap_en}."
+            f"{extra_en} Updated order:",
+            f"Ho gaya bhai — ab {', '.join(mentions)} nahi hai. "
+            f"{swap_hi}.{extra_hi} Updated order:",
+        )
+        return self.preview_and_ask(intro)
+
+    def handle_mood_refinement(self, text: str) -> dict | None:
+        """Bare mood changes with a cart ('kam teekha', 'light chahiye',
+        'meetha hi chahiye') edit the current dish — they don't add a
+        second one beside it. Explicit 'bhi/add' still adds."""
+        if re.search(r"\b(add|bhi|saath|also)\b", text):
+            return None
+        if self.parse_specific_dish(text) or any(
+            k in text for k in GENERIC_DISH_KEYWORDS
+        ) or any(
+            k in text for k in CUISINE_KEYWORDS
+            if k not in {"dessert", "desserts", "sweet", "healthy"}
+        ):
+            return None
+        cart = services.get_cart(self.user)
+        if not cart["items"]:
+            return None
+        item = cart["items"][-1]
+        diet = self._effective_diet()
+        if re.search(
+            r"\b(kam teekha|teekha kam|less spicy|not too spicy|mild|"
+            r"zyada teekha nahi|spice kam)\b", text
+        ):
+            if item["spice_level"] <= 2:
+                return self.preview_and_ask(self.t(
+                    f"{item['name']} is already mild — nothing added. "
+                    f"Updated order:",
+                    f"{item['name']} pehle se kam teekha hai bhai — kuch "
+                    f"add nahi kiya. Updated order:",
+                ))
+            dish = self._find_replacement(item, diet, spice_max=2)
+            label_en, label_hi = "less spicy", "kam teekha"
+            self.state.pop("mood_spicy", None)
+        elif re.search(r"\b(light|halka|healthy)\b", text):
+            if any(n in item["name"].lower() for n in LIGHT_NAMES) \
+                    and item["spice_level"] <= 2:
+                return self.preview_and_ask(self.t(
+                    f"{item['name']} is already light — nothing added. "
+                    f"Updated order:",
+                    f"{item['name']} pehle se halka hai bhai — kuch add "
+                    f"nahi kiya. Updated order:",
+                ))
+            dish = self._find_replacement(
+                item, diet, spice_max=2, name_contains_any=LIGHT_NAMES
+            )
+            label_en, label_hi = "lighter", "halka"
+            self.state.pop("mood_spicy", None)
+        elif re.search(r"\b(meetha|dessert|sweet)\b", text) and re.search(
+            r"\b(hi|only|sirf)\b", text
+        ):
+            dish = self._find_replacement(
+                item, diet, name_contains_any=DESSERT_NAMES
+            )
+            label_en, label_hi = "something sweet instead", "meetha"
+            self.state.pop("mood_spicy", None)
+        elif re.search(
+            r"\b(aur teekha|zyada teekha|more spicy|aur spicy|aur chatpata)\b",
+            text,
+        ):
+            if item["spice_level"] >= 5:
+                return self.preview_and_ask(self.t(
+                    f"{item['name']} is already at maximum spice — nothing "
+                    f"added. Updated order:",
+                    f"{item['name']} pehle se sabse zyada teekha hai bhai — "
+                    f"kuch add nahi kiya. Updated order:",
+                ))
+            dish = self._find_replacement(
+                item, diet, spice_min_floor=item["spice_level"] + 1
+            )
+            label_en, label_hi = "spicier", "aur teekha"
+            self.state["mood_spicy"] = True
+        elif re.search(r"\b(spicy|chatpata|chatpati|teekha)\b", text):
+            if item["spice_level"] >= 3:
+                return self.preview_and_ask(self.t(
+                    f"{item['name']} is already spicy — nothing added. "
+                    f"Updated order:",
+                    f"{item['name']} pehle se chatpata hai bhai — kuch add "
+                    f"nahi kiya. Updated order:",
+                ))
+            dish = self._find_replacement(item, diet, spice_min_floor=3)
+            label_en, label_hi = "spicy", "chatpata"
+            self.state["mood_spicy"] = True
+        else:
+            return None
+        if dish is None:
+            return self.finish(
+                self.t(
+                    f"Honestly, I couldn't find a safe {label_en} "
+                    f"replacement nearby, so I haven't changed or added "
+                    f"anything. Shall I place this order, or try another "
+                    f"dish?",
+                    f"Sach bolun bhai, paas mein safe {label_hi} "
+                    f"replacement nahi mila, toh kuch change ya add nahi "
+                    f"kiya. Order place karun ya kuch aur try karein?",
+                ),
+                needs_confirmation=bool(self.state.get("pending_confirmation_id")),
+                clarifying_question=True,
+                suggestions=["Yes, place it", "Dusra kuch dikhao", "Cancel"],
+            )
+        self._replace_item(item, dish)
+        intro = self.t(
+            f"Done — {label_en} now. Replaced {item['name']} with "
+            f"{dish['name']}. Updated order:",
+            f"Ho gaya bhai — ab {label_hi} hai. {item['name']} ki jagah "
+            f"{dish['name']}. Updated order:",
+        )
+        return self.preview_and_ask(intro)
+
+    def handle_diet_refinement(self, text: str) -> dict | None:
+        """'veg only' / 'jain kar do' with a cart: remove every item that
+        breaks the new diet and replace it — never add beside it."""
+        if re.search(r"\bnon[-\s]?veg\b.*\b(hata|remove|nikal)\b|\b(hata|remove|nikal)\b.*\bnon[-\s]?veg\b", text):
+            diet = "veg"
+        else:
+            diet = self.parse_diet_mention(text)
+        if diet not in {"veg", "jain", "eggetarian"}:
+            return None
+        cart = services.get_cart(self.user)
+        if not cart["items"]:
+            return None  # empty cart: normal order flow handles it
+        label = {"veg": "veg", "jain": "Jain", "eggetarian": "eggetarian"}[diet]
+        violating = [i for i in cart["items"] if not services.diet_ok(i, diet)]
+        # A named dish ("paneer lao, veg only") is a new request, but the
+        # violating item must still come out first — the new dish must
+        # not be added beside it.
+        if self.parse_specific_dish(text) or any(
+            k in text for k in GENERIC_DISH_KEYWORDS
+        ):
+            if violating:
+                for item in violating:
+                    self.tool(
+                        "remove_cart_item",
+                        {"dish_id": item["dish_id"]},
+                        lambda i=item: services.remove_cart_item(
+                            self.user, i["dish_id"]
+                        ),
+                    )
+                self.state.pop("pending_confirmation_id", None)
+                self.state["cart_diet"] = diet
+                names = ", ".join(i["name"] for i in violating)
+                self.profile_note = (
+                    f"{self.profile_note} Removed {names} from your cart "
+                    f"for {label} only."
+                ).strip()
+            return None
+        if not violating:
+            # Relaxing (Jain -> veg) must also update the cart diet, or a
+            # later "sasta" would keep enforcing the stricter one.
+            self.state["cart_diet"] = diet
+            intro = self.t(
+                f"Your cart is already {label} only — nothing to remove, "
+                f"and I haven't added anything extra.",
+                f"Cart pehle se {label} only hai bhai — kuch hatana nahi hai, "
+                f"aur extra kuch add bhi nahi kiya.",
+            )
+            return self.preview_and_ask(intro)
+        removed, replaced, unreplaced = [], [], []
+        for item in violating:
+            dish = self._find_replacement(item, diet)
+            if dish is None:
+                self.tool(
+                    "remove_cart_item",
+                    {"dish_id": item["dish_id"]},
+                    lambda i=item: services.remove_cart_item(self.user, i["dish_id"]),
+                )
+                self.state.pop("pending_confirmation_id", None)
+                unreplaced.append(item["name"])
+            else:
+                self._replace_item(item, dish)
+                replaced.append((item["name"], dish["name"]))
+            removed.append(item["name"])
+        self.state["cart_diet"] = diet
+        if not services.get_cart(self.user)["items"]:
+            return self.finish(
+                self.t(
+                    f"Removed {', '.join(removed)} for {label} only, but I "
+                    f"couldn't find a {label} replacement nearby, so your cart "
+                    f"is empty. What {label} dish would you like?",
+                    f"{label} only ke liye {', '.join(removed)} hata diya bhai, "
+                    f"par paas mein {label} replacement nahi mila, cart khaali "
+                    f"hai. Kya {label} khana hai?",
+                ),
+                clarifying_question=True,
+                suggestions=self.default_suggestions(),
+            )
+        swap_text_en = "; ".join(f"{old} → {new}" for old, new in replaced)
+        swap_text_hi = "; ".join(f"{old} ki jagah {new}" for old, new in replaced)
+        extra_en = (
+            f" I also removed {', '.join(unreplaced)} with no {label} "
+            f"replacement available." if unreplaced else ""
+        )
+        extra_hi = (
+            f" {', '.join(unreplaced)} bhi hata diya, uska {label} "
+            f"replacement nahi mila." if unreplaced else ""
+        )
+        intro = self.t(
+            f"Done — {label} only now. Replaced {swap_text_en}.{extra_en} "
+            f"Updated order:",
+            f"Ho gaya bhai — ab {label} only hai. {swap_text_hi}.{extra_hi} "
+            f"Updated order:",
+        )
+        return self.preview_and_ask(intro)
+
+    def handle_cheaper_refinement(self, text: str) -> dict | None:
+        """'sasta chahiye' / 'make it cheaper' with a cart: swap the most
+        expensive item for a cheaper one so the total goes DOWN. Never
+        add an item; if nothing cheaper exists, change nothing."""
+        if not re.search(
+            r"\b(sasta|sasti|cheaper|cheap|less expensive|price kam|kam price|"
+            r"thoda kam|budget kam|mehenga hai|too expensive|expensive hai)\b",
+            text,
+        ):
+            return None
+        # "the cheaper one" answering a pending tradeoff is handled earlier.
+        if "cheaper one" in text and self.state.get("pending_alternative"):
+            return None
+        cart = services.get_cart(self.user)
+        if not cart["items"]:
+            return self.finish(
+                self.t(
+                    "Your cart is empty, so there's nothing to make cheaper. "
+                    "Tell me a dish or a budget — like under ₹300 — and I'll "
+                    "find something that fits.",
+                    "Cart khaali hai bhai, sasta karne ko kuch hai hi nahi. "
+                    "Dish ya budget batao — jaise ₹300 ke andar — usi hisaab "
+                    "se dhoondhta hun.",
+                ),
+                clarifying_question=True,
+                suggestions=self.default_suggestions(),
+            )
+        old_total = cart["total"]
+        # Effective diet: a cart the user just made veg/Jain stays that way.
+        diet = self.state.get("cart_diet") or self.user.get("diet") or "nonveg"
+        if diet == "nonveg" and all(i["veg_type"] == "veg" for i in cart["items"]):
+            diet = "veg"
+        # Most expensive line first; fall through to the next item only if
+        # the priciest one has no cheaper substitute.
+        for item in sorted(cart["items"], key=lambda i: -i["line_total"]):
+            dish = self._find_replacement(
+                item,
+                diet,
+                max_unit_price=item["unit_price"],
+                must_lower_total_from=old_total,
+            )
+            if dish is None:
+                continue
+            self._replace_item(item, dish)
+            new_total = services.get_cart(self.user)["total"]
+            intro = self.t(
+                f"Done — replaced {item['name']} ({_money(item['unit_price'])}) "
+                f"with {dish['name']} ({_money(dish['price'])}). Total went "
+                f"down from {_money(old_total)} to {_money(new_total)}. "
+                f"Updated order:",
+                f"Ho gaya bhai — {item['name']} ({_money(item['unit_price'])}) "
+                f"ki jagah {dish['name']} ({_money(dish['price'])}) kar diya. "
+                f"Total {_money(old_total)} se kam hokar {_money(new_total)} "
+                f"ho gaya. Updated order:",
+            )
+            return self.preview_and_ask(intro)
+        return self.finish(
+            self.t(
+                f"Honestly, I couldn't find a cheaper safe replacement — your "
+                f"cart is already at the low end, so I haven't changed "
+                f"anything. Total stays {_money(old_total)}. Shall I place "
+                f"this order, or try a different dish?",
+                f"Sach bolun bhai, isse sasta safe replacement nahi mila — "
+                f"cart pehle se low end pe hai, toh kuch change nahi kiya. "
+                f"Total {_money(old_total)} hi rahega. Order place karun ya "
+                f"kuch aur try karein?",
+            ),
+            needs_confirmation=bool(self.state.get("pending_confirmation_id")),
+            clarifying_question=True,
+            suggestions=["Yes, place it", "Show other options", "Cancel"],
+        )
+
+    def handle_swap(self, text: str) -> dict | None:
+        """'dusra kuch dikhao' / 'change karo' / 'swap karo': replace the
+        current item with a *different* dish. With a named dish/mood
+        ('change karke dosa lao') that dish replaces it instead."""
+        if not re.search(
+            r"\b(swap|replace|instead|change it|change karo|change kar do|"
+            r"change karke|badal do|badal ke|badal kar|badlo|dusra|doosra|"
+            r"kuch aur dikhao|aur option|something else|ye nahi chahiye|"
+            r"ye wala nahi|pasand nahi|different option|different dish)\b",
+            text,
+        ) or re.search(r"\b(dusra|doosra)\s+plate\b", text):
+            return None
+        cart = services.get_cart(self.user)
+        if not cart["items"]:
+            if self._has_order_signal(text):
+                return None
+            return self.finish(
+                self.t(
+                    "There's nothing in your cart to change yet. What "
+                    "would you like to eat?",
+                    "Cart mein change karne ko kuch hai hi nahi bhai. "
+                    "Kya khana hai?",
+                ),
+                clarifying_question=True,
+                suggestions=self.default_suggestions(),
+            )
+        last = cart["items"][-1]
+        cleaned = re.sub(
+            r"\b(swap|replace|instead|change it to|change karo|change kar do|"
+            r"change karke|badal do|badal ke|badal kar|badlo|dusra|doosra|"
+            r"kuch aur dikhao|aur option dikhao|"
+            r"something else|ye nahi chahiye|ye wala nahi|pasand nahi|"
+            r"it for|with|karke|dikhao|show me|show)\b",
+            " ",
+            text,
+        )
+        if self._has_order_signal(cleaned):
             services.remove_cart_item(self.user, last["dish_id"])
             self.state.pop("pending_confirmation_id", None)
-        cleaned = re.sub(r"\b(swap|replace|instead|change it to|badal do|it for|with)\b", " ", text)
-        return self.handle_order_request(cleaned, keep_budget=True)
+            return self.handle_order_request(cleaned, keep_budget=True)
+        # Bare change: a genuinely different dish, and repeated "dusra"
+        # cycles forward instead of bouncing back to the previous one.
+        seen = set(self.state.get("swap_exclude") or [])
+        dish = self._find_replacement(
+            last, self._effective_diet(), exclude_extra=seen
+        )
+        if dish is None and seen:
+            dish = self._find_replacement(last, self._effective_diet())
+            seen = set()
+        if dish is None:
+            return self.finish(
+                self.t(
+                    f"Honestly, I couldn't find a different safe option "
+                    f"nearby, so I haven't changed or added anything — "
+                    f"{last['name']} stays. Shall I place this order?",
+                    f"Sach bolun bhai, paas mein doosra safe option nahi "
+                    f"mila, toh kuch change ya add nahi kiya — "
+                    f"{last['name']} hi rahega. Order place karun?",
+                ),
+                needs_confirmation=bool(self.state.get("pending_confirmation_id")),
+                clarifying_question=True,
+                suggestions=["Yes, place it", "Cancel"],
+            )
+        seen.add(last["dish_id"])
+        self.state["swap_exclude"] = sorted(seen)[-10:]
+        self._replace_item(last, dish)
+        intro = self.t(
+            f"Done — changed it. Replaced {last['name']} with "
+            f"{dish['name']}. Updated order:",
+            f"Ho gaya bhai — change kar diya. {last['name']} ki jagah "
+            f"{dish['name']}. Updated order:",
+        )
+        return self.preview_and_ask(intro)
 
     # -- misc intents ---------------------------------------------------------
 
@@ -1454,6 +2569,11 @@ class GenieAgent:
         raw = (message or "").strip()
         text = raw.lower()
         self.hinglish = any(marker in text for marker in HINGLISH_MARKERS)
+        if self.hinglish:
+            self.state["hinglish"] = True
+        elif self.state.get("hinglish") and len(text.split()) <= 4:
+            # Short follow-ups ("veg only") keep the conversation's language.
+            self.hinglish = True
         if not text:
             return self.finish(
                 self.t("Tell me what you're craving.", "Batao bhai, kya khana hai?"),
@@ -1462,11 +2582,11 @@ class GenieAgent:
 
         only_profile = self.apply_profile_statements(text)
         if only_profile:
-            return self.finish(
-                self.t("Anything you'd like to order now?", "Ab kuch order karna hai?"),
-                clarifying_question=True,
-                suggestions=self.default_suggestions(),
-            )
+            # With a cart, a profile change must reconcile the cart
+            # (allergen/diet/city/budget), not leave it stale.
+            return self.reconcile_profile_change()
+        if self.profile_changes:
+            self.remove_unsafe_for_new_order()
 
         # Confirmation / alternative acceptance (short replies only, so a
         # fresh request starting with "yes, also add..." still works).
@@ -1475,7 +2595,9 @@ class GenieAgent:
                 return self.accept_alternative()
             return self.confirm_pending()
         if NO_PATTERN.match(text) or re.search(
-            r"\b(cancel|band kar do|order cancel)\b", text
+            r"\b(cancel|band kar do|order cancel|order mat karo|"
+            r"mat karo order|ruk jao|rukjao)\b",
+            text,
         ):
             return self.cancel_pending()
 
@@ -1550,7 +2672,8 @@ class GenieAgent:
         if re.search(r"\bclear (my )?cart\b", text):
             self.tool("clear_cart", {}, lambda: services.clear_cart(self.user))
             for key in ("pending_confirmation_id", "pending_alternative",
-                        "pending_alternative_2", "stated_budget", "requires_extra"):
+                        "pending_alternative_2", "stated_budget", "requires_extra",
+                        "cart_diet", "mood_spicy", "swap_exclude"):
                 self.state.pop(key, None)
             self.state["extra_stage"] = 0
             return self.finish(
@@ -1558,18 +2681,26 @@ class GenieAgent:
                 clarifying_question=True,
             )
 
-        result = self.handle_make_it_n(text)
-        if result:
-            return result
-        result = self.handle_add_another(text)
-        if result:
-            return result
-        result = self.handle_swap(text)
-        if result:
-            return result
-        result = self.handle_remove(text)
-        if result:
-            return result
+        # Constraint refinements edit the existing cart (replace, never
+        # add) and must run before the order flow can add beside it.
+        # Allergen/budget/ETA/relaxation first: they are hard constraints.
+        for handler in (
+            self.handle_allergen_refinement,
+            self.handle_relaxation,
+            self.handle_budget_refinement,
+            self.handle_faster_refinement,
+            self.handle_diet_refinement,
+            self.handle_cheaper_refinement,
+            self.handle_mood_refinement,
+            self.handle_swap,
+            self.handle_make_it_n,
+            self.handle_add_another,
+            self.handle_quantity_adjust,
+            self.handle_remove,
+        ):
+            result = handler(text)
+            if result:
+                return result
 
         if re.search(r"^(hi|hello|hey|namaste|yo)\b", text) and len(text.split()) <= 4:
             return self.finish(
@@ -1604,7 +2735,7 @@ class GenieAgent:
             self.parse_specific_dish(text)
             or any(k in text for k in GENERIC_DISH_KEYWORDS)
             or any(k in text for k in CUISINE_KEYWORDS)
-            or re.search(r"\b(spicy|light|healthy|dessert|sweet|jain|veg|non-veg|biryani|dosa)\b", text)
+            or re.search(r"\b(spicy|chatpata|chatpati|teekha|light|healthy|dessert|sweet|jain|veg|non-veg|biryani|dosa)\b", text)
             or self.parse_budget(text)
         )
         if vague and not has_signal:
