@@ -118,6 +118,7 @@ button { font-family: inherit; }
 .btn-small { padding: 6px 12px; font-size: 13px; border-radius: 10px; }
 .btn-block { width: 100%; }
 .btn-large { padding: 14px 18px; font-size: 16px; }
+.btn-icon.listening { background: var(--accent); color: #fff; opacity: 1; }
 .btn-icon { padding: 10px 13px; display: grid; place-items: center; background: var(--surface-2); border-color: var(--border); color: var(--accent-dark); }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 

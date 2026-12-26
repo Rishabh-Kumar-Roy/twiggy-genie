@@ -397,31 +397,107 @@ $("chat-form").addEventListener("submit", (event) => {
 });
 
 /* Voice input (Web Speech API, graceful fallback). */
-$("voice-btn").addEventListener("click", () => {
+let voiceListening = false;
+$("voice-btn").addEventListener("click", async () => {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const note = $("voice-note");
+  const btn = $("voice-btn");
+  const input = $("chat-input");
+  if (voiceListening) return;
   if (!Recognition) {
     note.hidden = false;
     note.textContent = "Voice input isn't supported in this browser — typing works great too.";
     return;
   }
-  const recognition = new Recognition();
-  recognition.lang = "en-IN";
-  recognition.interimResults = false;
-  note.hidden = false;
-  note.textContent = "Listening… speak now.";
-  recognition.onresult = (event) => {
-    const transcript = event.results[0][0].transcript;
-    note.hidden = true;
-    sendChat(transcript);
+  // Ask for mic permission up front so a blocked mic shows a clear,
+  // actionable error instead of a generic recognition failure.
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((track) => track.stop());
+    } catch (err) {
+      note.hidden = false;
+      note.textContent =
+        err && err.name === "NotFoundError"
+          ? "No microphone found — connect one, or type your order."
+          : "Microphone is blocked. Allow mic access for this site in your browser's site settings, then tap the mic again.";
+      return;
+    }
+  }
+  voiceListening = true;
+  btn.disabled = true;
+  btn.classList.add("listening");
+  btn.setAttribute("aria-pressed", "true");
+  const finish = () => {
+    voiceListening = false;
+    btn.disabled = false;
+    btn.classList.remove("listening");
+    btn.removeAttribute("aria-pressed");
   };
-  recognition.onerror = () => {
-    note.textContent = "Couldn't hear that — please try again or type.";
+  let session = 0;
+  const listen = (lang, isRetry) => {
+    const mySession = ++session;
+    const recognition = new Recognition();
+    recognition.lang = lang;
+    recognition.continuous = false;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+    let sent = false;
+    note.hidden = false;
+    note.textContent = "Listening… speak now.";
+    recognition.onresult = (event) => {
+      let interim = "";
+      let final = "";
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        if (result.isFinal) final += result[0].transcript;
+        else interim += result[0].transcript;
+      }
+      const heard = (final || interim).trim();
+      if (heard) {
+        input.value = heard;
+        note.textContent = "Heard: " + heard;
+      }
+      if (final.trim() && !sent) {
+        sent = true;
+        note.hidden = true;
+        finish();
+        sendChat(final.trim());
+      }
+    };
+    recognition.onerror = (event) => {
+      const code = event && event.error;
+      if (code === "aborted") return; // user/system stopped it; stay silent
+      if (code === "no-speech" && !isRetry) {
+        listen("hi-IN", true); // one automatic retry in Hindi
+        return;
+      }
+      note.hidden = false;
+      note.textContent =
+        code === "not-allowed" || code === "service-not-allowed"
+          ? "Microphone is blocked. Allow mic access for this site in your browser's site settings, then tap the mic again."
+          : code === "no-speech"
+            ? "Couldn't hear anything — speak a bit closer to the mic and try again."
+            : code === "network"
+              ? "Speech service is unreachable right now — please type your order instead."
+              : code === "audio-capture"
+                ? "No microphone found — connect one, or type your order."
+                : "Couldn't hear that — please try again or type.";
+    };
+    recognition.onend = () => {
+      if (mySession !== session) return; // a retry session took over
+      if (!sent && note.textContent.startsWith("Listening")) note.hidden = true;
+      finish();
+    };
+    try {
+      recognition.start();
+    } catch {
+      note.hidden = false;
+      note.textContent = "Couldn't start voice input — please try again or type.";
+      finish();
+    }
   };
-  recognition.onend = () => {
-    if (note.textContent.startsWith("Listening")) note.hidden = true;
-  };
-  recognition.start();
+  listen("en-IN", false);
 });
 
 /* ---------------- cart ---------------- */
