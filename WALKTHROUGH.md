@@ -36,8 +36,13 @@ placed without a confirmation the user actually saw priced."
 7. Show the MCP side: `curl` the eval token endpoint, then tools/list, or
    show `evals/run_mcp_eval.py` output. Mention the official MCP Python
    client test.
-8. Show `evals/RESULTS.md`: 39/40, zero guardrail violations, and explain
-   the one failure honestly (below).
+8. Bonus, if time: tap the mic and say "bhai, khana chahiye" (Chrome),
+   toggle **Speak replies** and let Genie answer out loud, then
+   "order the usual again" — the usual comes back into the cart with a
+   priced preview, still needing your confirmation. Orders tab →
+   **Reorder** does the same in one tap.
+9. Show `evals/RESULTS.md`: 40/40, zero guardrail violations, and explain
+   intent #1 honestly (below).
 
 ## Every file, in plain English
 
@@ -70,7 +75,7 @@ placed without a confirmation the user actually saw priced."
 - **`evals/run_evals.py`** — runs all 40 intents as fresh eval users and
   checks every `expect` field programmatically. **`run_mcp_eval.py`** —
   proves the MCP contract over raw HTTP.
-- **`tests/`** — 119 pytest tests: auth/isolation, guardrails via REST and
+- **`tests/`** — 637 pytest tests: auth/isolation, guardrails via REST and
   MCP, confirmation invalidation, MCP lifecycle, agent behaviour incl.
   adversarial language coverage (confirmation/cancel variants, Hinglish
   profile statements, allergen traps for every allergen type, stated-
@@ -100,14 +105,7 @@ as the request, and above ₹2000 or over budget it asks twice."
 **Tell me about an eval failure and what you fixed.**
 "Intent 1: spicy, vegetarian, no peanuts, under ₹300, in 30 minutes, in
 Bengaluru. My first version offered the closest dish and called it done.
-The eval showed the real problem: with delivery fee and tax included, the
-cheapest spicy veg option that arrives in 30 minutes totals ₹326, and the
-options under ₹300 take 41+ minutes from the city centre. Both constraints
-can't hold at once. I changed the agent to detect that case and ask a
-budget-vs-speed tradeoff question with both real options priced, instead
-of silently breaking one constraint. It still counts as the one failure
-in 39/40 because it doesn't reach a preview in one turn — I'd rather
-report that honestly than game the checker. A related discovery: cuisines
+The eval showed the real problem: with delivery fee and tax included, no safe spicy veg *main* fits both ₹300 and 30 minutes (cheapest ETA-fitting main ₹326 all-in; fastest budget-fitting main 42 min). First I made the agent ask a budget-vs-speed tradeoff. Then I checked exhaustively and found one safe dish that does fit — a snack, Pani Puri, ₹137 all-in, 25 min — hidden by my mains-only search. Now generic mood requests widen to all safe dishes under the same constraints before asking the user to bend one, and the preview discloses it is a snack, not a main, with the bend-the-constraint offer. The scorer was strengthened at the same time to check ETA and spice, not just budget. A related discovery: cuisines
 vary by city in the dataset — no Biryani restaurant in Pune, no Desserts
 in Mumbai — so several intents need a disclosed substitution or a
 question; those are noted per-intent in RESULTS.md."
@@ -174,9 +172,38 @@ instead of per-connection polling. Plus token expiry, rate limiting, and
 observability. It's all written up in ARCHITECTURE.md."
 
 **What didn't you build?**
-"Group orders and nutrition suggestions. I verified the core — auth,
-commerce, MCP, agent, guardrails, evals — end to end first, and I'd
-rather ship that honestly than half-build bonuses."
+"Nutrition suggestions, scheduled orders and coupons. Nutrition because
+the dataset has no nutrition fields — any calorie number would be
+invented. Scheduled orders and coupons because both need backend state
+inside the priced preview and confirmation hash; a frontend-only version
+would fake a discount the confirmation doesn't cover. Group orders,
+voice in/out, Hinglish, preference memory and live tracking are built —
+happy to demo them."
+
+**How do voice and Hinglish work?**
+"Voice in is the browser Web Speech API — en-IN first, a Hindi retry if
+it hears nothing, one retry if Chrome's speech service hiccups, and a
+clear fallback to typing. The transcript enters the same chat path as
+typed text, so there is no second ordering logic. Voice out cleans the
+reply before speaking — rupees are spoken as rupees, brackets, markdown
+and order ids are stripped — and picks a hi-IN voice for Hinglish
+replies and en-IN for English. Hinglish itself is detected in the agent
+and answered in Hinglish, including confirmations like 'haan confirm
+kar do'."
+
+**What broke during the build, and what did you change?**
+"Two honest examples. First, refinement turns: 'veg only' or 'sasta
+chahiye' after an order was previewed used to *add* items beside the old
+cart instead of replacing them, so the bill went up when the user asked
+for cheaper. The fix was to treat a constraint change as a cart
+reconciliation — re-check every item against the new constraint, replace
+what no longer fits, and re-preview — with regression tests for the
+exact sequences. Second, confirmation matching: the UI's own 'Yes,
+place it' suggestion chip once fell through to an off-topic decline
+because of the comma. Input is now normalised before intent matching,
+and there is a round-trip test that clicks every suggestion the UI
+offers. Both came from testing real conversation sequences, not just
+unit cases."
 
 **Did AI write this?**
 "Yes, AI assistance was used, as the rules explicitly allow, and it's
@@ -189,8 +216,8 @@ you've actually reviewed. Read services.py and agent.py before the call.)*
 ## Numbers to remember
 
 - 120 restaurants, 3,000 dishes, 6 cities, 40 intents
-- Evals: 39/40 passed, 0 guardrail violations, avg 33.0 ms / p95 103.8 ms; hidden-test simulation 18/18
-- Tests: 119 pytest tests, all passing
+- Evals: 40/40 passed, 0 guardrail violations, avg 35.8 ms / p95 80.3 ms (latest committed `evals/RESULTS.md`); hidden-test simulation 18/18
+- Tests: 637 pytest tests, all passing
 - MCP: 9 exact tool names, official SDK client verified
 - Pricing: ₹40 delivery, free ≥ ₹499, 5% tax
 - Simulator: preparing 20s, on the way 90s, delivered 240s (env-tunable)

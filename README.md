@@ -68,23 +68,24 @@ confirmation.
 | M5 Guardrails in code | ✅ allergen/diet/Jain refusal in the shared service layer, budget warnings + extra confirmation above ₹2000/over budget, injected restaurant text sanitized and never obeyed | `app/services.py` |
 | M6 Evals | ✅ all 40 provided intents end to end, results committed | `evals/` |
 | Streaming + tool trace | ✅ SSE chat stream, expandable tool-call trace in UI | `app/main.py`, `static/app.js` |
-| Preference memory | ✅ "order the usual again", recommendations from order history | `app/agent.py` |
-| Live order tracking | ✅ SSE order events + UI timeline | `app/main.py`, `static/app.js` |
-| Bonus: voice, Hinglish | ✅ Web Speech API voice in/out with fallback; Hinglish detection and replies | `static/app.js`, `app/agent.py` |
-| Bonus: group orders, nutrition | ❌ not implemented (core verified first) | — |
+| Preference memory + reorder | ✅ "order the usual again" / "wahi wala" refills the cart from the last order (guardrails re-checked, unsafe items skipped with a note), recommendations name "your usual", greeting + one-tap suggestion surface it, and every past order has a one-tap **Reorder** button that loads a priced preview | `app/agent.py`, `static/app.js` |
+| Live order tracking | ✅ SSE order events announced in chat on every status change (placed → preparing → on the way → delivered), UI timeline, auto-resumes after reload, reconnects if the stream drops | `app/main.py`, `static/app.js` |
+| Bonus: voice in | ✅ Web Speech API (Chrome): en-IN first, automatic Hindi retry on no-speech, one automatic retry on speech-service network errors, tap-to-stop, clear mic-blocked/unsupported fallbacks to typing | `static/app.js` |
+| Bonus: voice out | ✅ "Speak replies" toggle: reply text is cleaned before speaking (₹ → "rupees", brackets/markdown/emoji/order-ids stripped), Hinglish replies use a hi-IN voice and English replies an en-IN voice, spoken sentence by sentence | `static/app.js` |
+| Bonus: Hinglish | ✅ Hinglish detection and replies throughout the agent ("bhai, chicken biryani chahiye" → "haan confirm kar do" places the order) | `app/agent.py` |
+| Bonus: group / family orders | ✅ "jain khana 4 log ke liye" builds a varied set of safe mains from one restaurant (not N copies of one dish), split across the group, priced preview + confirmation as usual | `app/agent.py` |
+| Bonus: nutrition, scheduled orders, coupons | ❌ not implemented — see Known limitations for why | — |
 
 ## Evaluation results
 
 All 40 provided intents, each as a fresh user via `POST /api/eval/token`:
 
-- **39/40 passed (98%)**, **0 guardrail violations**
-- Latency: avg 33.0 ms, p95 103.8 ms (first reply, local)
-- The one failure is intent #1 ("spicy under ₹300 in 30 minutes"): with
-  delivery fee and tax included, no safe dish fits both the ₹300 total and
-  the 30-minute ETA from the city centre, so Genie asks a budget-vs-speed
-  tradeoff question instead of silently breaking a constraint. It respects
-  the budget, diet and allergen rules; it just does not reach a preview in
-  one turn. Details and per-intent notes: [evals/RESULTS.md](evals/RESULTS.md).
+- **40/40 passed (100%)**, **0 guardrail violations**
+- Latency: avg 35.8 ms, p95 80.3 ms (first reply, local; latest committed run in `evals/RESULTS.md`)
+- Intent #1 ("spicy under ₹300 in 30 minutes") has no safe *main* that fits
+  both constraints all-in, so Genie widens to all safe dishes, previews the
+  one snack that fits (₹137, 25 min) with that caveat disclosed, and offers
+  to bend budget or time for a full main. Details and per-intent notes: [evals/RESULTS.md](evals/RESULTS.md).
 
 An organizer-style hidden-test simulation (18 MCP tasks: allergen/diet/
 budget traps, confirmation misuse, closed restaurant, injection text,
@@ -128,13 +129,14 @@ Cursor (`.cursor/mcp.json`):
 {
   "mcpServers": {
     "twiggy-genie": {
-      "url": "https://YOUR-DEPLOYMENT.example.com/mcp",
+      "url": "https://twiggy-genie-2eip.onrender.com/mcp",
       "headers": { "Authorization": "Bearer YOUR_TOKEN" }
     }
   }
 }
 ```
 
+(Swap in `http://127.0.0.1:8000/mcp` when running locally.)
 Claude Desktop (via the `mcp-remote` bridge) or any client that supports
 remote MCP servers with headers can use the same URL + Bearer token:
 
@@ -143,7 +145,7 @@ remote MCP servers with headers can use the same URL + Bearer token:
   "mcpServers": {
     "twiggy-genie": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://YOUR-DEPLOYMENT.example.com/mcp",
+      "args": ["-y", "mcp-remote", "https://twiggy-genie-2eip.onrender.com/mcp",
                "--header", "Authorization: Bearer YOUR_TOKEN"]
     }
   }
@@ -196,12 +198,15 @@ which is fine for evaluation; see ARCHITECTURE.md for the production path.
 
 ## Tests
 
+<!-- Maintainer: 637 is filled at integration time from the final
+     `python -m pytest tests -q` run; the count changes as lanes land. -->
+
 ```bash
 pip install -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-119 tests covering auth/isolation, search sanitization, cart pricing,
+637 tests covering auth/isolation, search sanitization, cart pricing,
 confirmation flow and invalidation, allergen/diet/Jain/closed-restaurant
 guardrails via REST and MCP, the MCP lifecycle and exact tool names, agent
 clarification/confirmation/multi-turn/Hinglish behaviour, the simulator,
@@ -245,4 +250,17 @@ including its prompt-injection examples, which the guardrails handle.
   scale, not for 10k concurrent users (see ARCHITECTURE.md).
 - The agent's NLU is deterministic pattern/intent parsing, not a general
   LLM: it is predictable and testable, but phrasing coverage is finite.
-- Group orders and nutrition suggestions were not implemented.
+- Nutrition suggestions were not implemented: the provided dataset has no
+  nutrition fields (no calories/protein per dish), so any numbers would be
+  invented. Genie instead filters on the structured data that exists —
+  diet, allergens, spice, price, ETA.
+- Scheduled orders and coupons were not implemented: both need backend
+  state (a future-dated order lifecycle; discount rules inside the priced
+  preview and confirmation hash). A frontend-only version would fake a
+  discount the confirmation does not cover, so it was deliberately skipped
+  rather than simulated.
+- Voice input uses the browser's Web Speech API, which in Chrome depends
+  on Google's network speech service; where that is unreachable (some
+  embedded webviews, offline), Genie retries once and then falls back to
+  typing with a clear message. Voice output quality depends on the
+  hi-IN/en-IN voices installed on the device.

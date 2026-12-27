@@ -137,6 +137,44 @@ get a disclosed substitution in the preview, which the user can still
 reject at confirmation. The agent never places an order in the same turn
 as the first request.
 
+Input is normalised before intent matching (punctuation, commas, hyphens
+and common Hinglish variants), so confirmation is recognised by meaning,
+not by one exact string — "Yes, place it", "yes place it" and "haan confirm
+kar do" are the same act, and a suggestion chip the UI itself offered can
+never fall through to an off-topic decline.
+
+## Bonus features, and where they live
+
+- **Voice in** (`static/app.js`): Web Speech API, en-IN first, one Hindi
+  retry on no-speech, one retry on speech-service network errors,
+  tap-to-stop, and an explicit typing fallback. The transcript goes
+  through the exact same chat path as typed text — no separate ordering
+  logic to drift.
+- **Voice out** (`static/app.js`): replies are cleaned before speaking
+  (currency, brackets, markdown, emoji and order ids never reach the
+  synthesiser), the voice is chosen by detected reply language
+  (Hinglish → hi-IN, English → en-IN, with a `voiceschanged` listener so
+  the async voice list is never read empty), and speech is queued
+  sentence by sentence for natural prosody.
+- **Preference memory / reorder** (`app/agent.py`, `static/app.js`):
+  "order the usual again" refills the cart from the last order through
+  the same `add_to_cart` guardrails (items that no longer fit the profile
+  are skipped and named), recommendations cite "your usual", and the
+  Orders view has a one-tap Reorder that loads a priced preview. Nothing
+  reorders silently — confirmation is still required.
+- **Live tracking** (`app/main.py`, `static/app.js`): SSE order events;
+  the frontend announces each status *change* in chat (the initial
+  snapshot is a baseline, not a duplicate announcement), auto-resumes
+  tracking an in-progress order after reload, and reconnects a dropped
+  stream with backoff.
+- **Group orders** (`app/agent.py`): "jain khana 4 log ke liye" selects a
+  varied set of safe mains from one restaurant and splits the quantity
+  across the group, instead of N copies of one dish.
+- **Deliberately not built:** nutrition (the dataset carries no nutrition
+  fields, so numbers would be invented), scheduled orders and coupons
+  (both need backend state inside the priced preview/confirmation hash;
+  a frontend-only simulation would be dishonest).
+
 ## Pricing and ETA
 
 Subtotal + delivery (₹40, free at ₹499+) + 5% tax, all fields explicit in

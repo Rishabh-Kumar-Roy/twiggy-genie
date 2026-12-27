@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Twiggy Genie — order food from any AI assistant</title>
   <meta name="description" content="Twiggy is a fictional food-delivery platform. Genie is its AI ordering assistant, available in this web app and over MCP from Claude, ChatGPT or Cursor.">
-  <link rel="stylesheet" href="/static/styles.css?v=4">
+  <meta name="theme-color" content="#d94f26">
+  <link rel="stylesheet" href="/static/styles.css?v=9">
 </head>
 <body data-view="genie">
   <header class="topbar">
@@ -44,11 +45,11 @@
   <section id="auth-panel" class="auth-wrap" hidden>
     <div class="auth-hero">
       <p class="eyebrow">India AI Open · Round 2 · AI Engineer (Build)</p>
-      <h1>Meet Genie. Dinner, ordered by conversation.</h1>
-      <p class="hero-copy">Tell Genie what you're craving — in English or Hinglish.
-        It respects your diet and allergens <strong>in code, not just in a prompt</strong>,
+      <h1>Meet Genie. Food, ordered by conversation.</h1>
+      <p class="hero-copy">Bhook lagi hai? Bas bol do — in English or Hinglish.
+        Genie respects your diet and allergens <strong>in code, not just in a prompt</strong>,
         warns you before you cross your budget, and never places an order
-        without your explicit confirmation.</p>
+        without your explicit confirmation. Matlab, order tabhi, jab tum haan bolo.</p>
       <ul class="hero-points">
         <li><strong>120 restaurants · 3,000 dishes</strong> across 6 cities, seeded from the provided dataset</li>
         <li><strong>Same tools everywhere</strong> — web chat, REST API and a remote MCP server for Claude, ChatGPT and Cursor</li>
@@ -56,7 +57,7 @@
       </ul>
       <div class="hero-try">
         <span>Try asking:</span>
-        <span class="try-chip">“bhai veg dinner chahiye under 400”</span>
+        <span class="try-chip">“bhai veg khana chahiye under 400”</span>
         <span class="try-chip">“spicy, no peanuts, under 300”</span>
         <span class="try-chip">“chicken biryani for two”</span>
       </div>
@@ -68,8 +69,8 @@
       <button id="demo-btn" class="btn btn-primary btn-block btn-large" type="button">Try the demo account</button>
       <div class="divider"><span>or</span></div>
       <div class="tabs" role="tablist" aria-label="Authentication">
-        <button id="tab-login" class="tab active" type="button" role="tab">Log in</button>
-        <button id="tab-signup" class="tab" type="button" role="tab">Sign up</button>
+        <button id="tab-login" class="tab active" type="button" role="tab" aria-selected="true">Log in</button>
+        <button id="tab-signup" class="tab" type="button" role="tab" aria-selected="false">Sign up</button>
       </div>
       <form id="auth-form">
         <label id="name-field" hidden>Name
@@ -131,11 +132,11 @@
               <p class="muted small">Streaming chat · visible tool calls · same tools as the MCP server</p>
             </div>
             <label class="toggle" title="Read Genie's replies aloud">
-              <input id="speak-toggle" type="checkbox"> Speak replies
+              <input id="speak-toggle" type="checkbox" aria-label="Speak Genie replies aloud"> Speak replies
             </label>
           </div>
-          <div id="messages" class="messages" aria-live="polite"></div>
-          <div id="suggestions" class="suggestions"></div>
+          <div id="messages" class="messages" role="log" aria-label="Conversation with Genie" aria-live="polite"></div>
+          <div id="suggestions" class="suggestions" aria-label="Suggested messages"></div>
           <form id="chat-form" class="chat-form">
             <button id="voice-btn" class="btn btn-icon" type="button" title="Voice input (browser speech recognition)" aria-label="Voice input">
               <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true">
@@ -146,9 +147,9 @@
             <label class="sr-only" for="chat-input">Message Genie</label>
             <input id="chat-input" type="text" autocomplete="off"
                    placeholder="Try: spicy veg under 300 · chicken biryani for two · bhai, khana chahiye">
-            <button class="btn btn-primary" type="submit">Send</button>
+            <button id="chat-send" class="btn btn-primary" type="submit">Send</button>
           </form>
-          <p id="voice-note" class="muted small" hidden></p>
+          <p id="voice-note" class="muted small" role="status" aria-live="polite" hidden></p>
         </section>
 
         <aside class="rail" aria-label="Cart and order tracking">
@@ -166,7 +167,7 @@
               <h2>Latest order</h2>
               <button type="button" class="btn btn-ghost btn-small" data-view-btn="orders">All orders</button>
             </div>
-            <div id="tracking-mini"><p class="muted">No orders yet. Your live tracking will appear here.</p></div>
+            <div id="tracking-mini"><p class="muted">No orders yet — pet khaali, tracking bhi khaali. Your live tracking will appear here once you order.</p></div>
           </section>
         </aside>
       </div>
@@ -233,7 +234,7 @@
         </div>
         <button id="refresh-orders-btn" type="button" class="btn btn-secondary">Refresh</button>
       </div>
-      <div id="orders-body" class="orders-list"><p class="muted">No orders yet.</p></div>
+      <div id="orders-body" class="orders-list"><p class="muted">No orders yet. Kuch order karein?</p></div>
     </section>
   </main>
 
@@ -273,6 +274,7 @@
         <input id="profile-budget" type="number" min="0">
       </label>
       <button class="btn btn-primary btn-block" type="submit">Save profile</button>
+      <button id="drawer-logout-btn" class="btn btn-ghost btn-block" type="button">Log out</button>
       <p id="profile-note" class="muted small" aria-live="polite"></p>
     </form>
     <div class="drawer-mcp">
@@ -294,7 +296,7 @@
         <h3 id="menu-title">Menu</h3>
         <p class="muted small">Safety badges are computed against your profile. Unsafe dishes are refused in code, with a safe alternative.</p>
       </div>
-      <button id="menu-close" type="button" class="btn btn-ghost btn-small">Close</button>
+      <button id="menu-close" type="button" class="btn btn-ghost btn-small" aria-label="Close menu">Close</button>
     </div>
     <div id="menu-body" class="menu-list"></div>
   </section>
@@ -329,9 +331,9 @@
   <footer class="footer">
     <div><strong>Twiggy Genie</strong> · MCP endpoint <code id="mcp-endpoint-footer">/mcp</code> · Streamable HTTP, Bearer auth</div>
     <div class="muted small">Twiggy is a fictional platform built for the India AI Open
-      Round 2 build track. No real food will arrive, sadly.</div>
+      Round 2 build track. No real food will arrive, sadly :(</div>
   </footer>
 
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

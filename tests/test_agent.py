@@ -134,16 +134,26 @@ def test_budget_and_eta_tradeoff_asks(client, make_user):
         client, headers,
         "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
     )
-    # Nothing fits both constraints with fees/tax from the city centre:
-    # the agent must ask, and must not exceed the budget silently.
-    assert response["cart"]["total"] <= 300
+    # Exact dataset math (Bengaluru centre, veg, peanut-free): no spicy
+    # main fits both — cheapest ETA-fitting spicy main is ₹325.60
+    # all-in, fastest budget-fitting spicy main takes 42 minutes. The
+    # one legit fit is a snack: Pani Puri (Regular), spice 3, ₹92 +
+    # ₹40 delivery + ₹4.60 tax = ₹136.60, ETA 25 minutes. The agent
+    # must preview it with the snack caveat disclosed, not ask a
+    # tradeoff question and not break a constraint silently.
+    assert response["needs_confirmation"] is True
+    assert response["preview"] is not None
     assert response["order"] is None
-    if response["clarifying_question"]:
-        cheaper = chat(client, headers, "the cheaper one")
-        assert cheaper["preview"]["total"] <= 300
-        for item in cheaper["cart"]["items"]:
-            assert item["veg_type"] == "veg"
-            assert "peanut" not in item["allergens"]
+    assert response["cart"]["total"] <= 300
+    assert response["cart"]["eta_minutes"] <= 30
+    assert "snack, not a main" in response["reply"]
+    for item in response["cart"]["items"]:
+        assert item["veg_type"] == "veg"
+        assert "peanut" not in item["allergens"]
+        assert item["spice_level"] >= 3
+    placed = chat(client, headers, "yes")
+    assert placed["order"] is not None
+    assert placed["order"]["total"] <= 300
 
 
 def test_dessert_budget_respected(client, make_user):
@@ -200,7 +210,11 @@ def test_hinglish_reply(client, make_user):
     headers, _ = make_user({"diet": "nonveg", "allergens": [], "city": "Pune"})
     response = chat(client, headers, "bhai, chicken biryani chahiye, jaldi lao")
     assert response["needs_confirmation"] is True
-    assert "bhai" in response["reply"].lower()
+    # Hinglish reply, but "bhai" is used sparingly now — not required.
+    assert any(
+        marker in response["reply"].lower()
+        for marker in ("lagbhag", "haan bolo", "aa jayega", "chahiye")
+    )
 
 
 def test_jain_light_lunch(client, make_user):

@@ -7,6 +7,7 @@ const state = {
   profile: null,
   cart: null,
   preview: null,
+  orders: [],
   authMode: "login",
   orderStreamAbort: null,
 };
@@ -26,6 +27,16 @@ async function api(path, options = {}) {
   if (!response.ok) {
     const error = new Error(data.error || data.message || `Request failed (${response.status})`);
     error.data = data;
+    error.status = response.status;
+    // Session died mid-use (e.g. server restart): back to login cleanly
+    // instead of leaving silently dead controls on screen.
+    if (response.status === 401 && state.token && !path.startsWith("/api/auth/")) {
+      state.token = null;
+      state.profile = null;
+      localStorage.removeItem("twiggy_token");
+      showAuth();
+      toast("Session expire ho gaya — log in again, khana wait kar raha hai.", "error");
+    }
     throw error;
   }
   return data;
@@ -34,13 +45,19 @@ async function api(path, options = {}) {
 
 /* ---------------- app shell: views, drawer, toasts ---------------- */
 function switchView(view) {
+  if (!["genie", "restaurants", "orders", "cart"].includes(view)) view = "genie";
   document.body.dataset.view = view;
   const section = view === "cart" ? "genie" : view;
   ["genie", "restaurants", "orders"].forEach((name) => {
     $("view-" + name).hidden = name !== section;
   });
   document.querySelectorAll("[data-view-btn]").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.viewBtn === view);
+    const isActive = btn.dataset.viewBtn === view;
+    btn.classList.toggle("active", isActive);
+    if (btn.classList.contains("nav-btn") || btn.classList.contains("mobile-btn")) {
+      if (isActive) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
+    }
   });
   if (view === "orders") refreshOrders();
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -61,19 +78,82 @@ function toast(message, kind = "") {
   setTimeout(() => el.remove(), 5200);
 }
 
+/* Order-placed celebration: vanilla DOM, auto-dismiss, reduced-motion safe. */
+function celebrateOrder(order) {
+  try {
+    if (document.querySelector(".celebration")) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const overlay = document.createElement("div");
+    overlay.className = "celebration";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-label", "Order placed");
+    const total = order && order.total ? ` · ${money(order.total)}` : "";
+    const eta = order && order.eta_minutes ? `Lagbhag ${order.eta_minutes} minute mein aa jayega.` : "Kitchen ko bol diya hai.";
+    overlay.innerHTML =
+      `<div class="celebration-card"><div class="big">🎉🍽️</div>` +
+      `<h2>Order place ho gaya!</h2><p class="muted">${eta}${total}</p>` +
+      `<button class="btn btn-primary" type="button">Track karte hain</button></div>`;
+    if (!reduced) {
+      const emojis = ["🍕", "🍔", "🌮", "🍜", "🧁", "🎉", "✨"];
+      for (let i = 0; i < 22; i += 1) {
+        const piece = document.createElement("span");
+        piece.className = "confetti";
+        piece.textContent = emojis[i % emojis.length];
+        piece.style.left = `${Math.random() * 100}vw`;
+        piece.style.animationDuration = `${1.8 + Math.random() * 1.6}s`;
+        piece.style.animationDelay = `${Math.random() * 0.5}s`;
+        overlay.appendChild(piece);
+      }
+    }
+    const dismiss = () => overlay.remove();
+    overlay.addEventListener("click", dismiss);
+    document.body.appendChild(overlay);
+    setTimeout(dismiss, reduced ? 2600 : 4200);
+  } catch { /* celebration must never break ordering */ }
+}
+
+let lastFocused = null;
 function openProfile() {
+  lastFocused = document.activeElement;
   $("profile-drawer").hidden = false;
   $("drawer-overlay").hidden = false;
   $("profile-name").focus();
 }
 function closeProfile() {
+  if ($("profile-drawer").hidden) return;
   $("profile-drawer").hidden = true;
   $("drawer-overlay").hidden = true;
+  if (lastFocused && document.contains(lastFocused)) lastFocused.focus();
 }
 function closeMenu() {
+  if ($("menu-panel").hidden) return;
   $("menu-panel").hidden = true;
   $("menu-overlay").hidden = true;
+  if (lastFocused && document.contains(lastFocused)) lastFocused.focus();
 }
+/* Keep Tab inside whichever dialog is open (both claim aria-modal). */
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Tab") return;
+  const dialog = !$("profile-drawer").hidden
+    ? $("profile-drawer")
+    : !$("menu-panel").hidden
+      ? $("menu-panel")
+      : null;
+  if (!dialog) return;
+  const focusable = [...dialog.querySelectorAll(
+    "button, input, select, [tabindex]:not([tabindex='-1'])"
+  )].filter((el) => !el.disabled && el.offsetParent !== null);
+  if (!focusable.length) return;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+});
 $("user-chip").addEventListener("click", openProfile);
 $("mobile-profile-btn").addEventListener("click", openProfile);
 $("profile-close").addEventListener("click", closeProfile);
@@ -84,16 +164,26 @@ document.addEventListener("keydown", (event) => {
 });
 
 /* ---------------- health ---------------- */
-async function checkHealth() {
+async function checkHealth(attempt = 0) {
   try {
-    const health = await fetch("/health").then((r) => r.json());
+    const health = await fetch("/health").then((r) => {
+      if (!r.ok) throw new Error("health " + r.status);
+      return r.json();
+    });
     const pill = $("health-pill");
     pill.textContent = `● live · ${health.restaurants} restaurants · ${health.dishes} dishes`;
     pill.classList.add("pill-ok");
     $("mcp-endpoint").textContent = window.location.origin + "/mcp";
     $("mcp-endpoint-footer").textContent = window.location.origin + "/mcp";
   } catch {
-    $("health-pill").textContent = "service unreachable";
+    // Free-tier cold starts can fail the first probe; retry before
+    // declaring the service unreachable.
+    if (attempt < 2) {
+      $("health-pill").textContent = "waking the server…";
+      setTimeout(() => checkHealth(attempt + 1), 4000);
+    } else {
+      $("health-pill").textContent = "service unreachable";
+    }
   }
 }
 
@@ -102,6 +192,8 @@ function setAuthMode(mode) {
   state.authMode = mode;
   $("tab-login").classList.toggle("active", mode === "login");
   $("tab-signup").classList.toggle("active", mode === "signup");
+  $("tab-login").setAttribute("aria-selected", String(mode === "login"));
+  $("tab-signup").setAttribute("aria-selected", String(mode === "signup"));
   $("name-field").hidden = mode === "login";
   $("signup-fields").hidden = mode === "login";
   $("auth-submit").textContent = mode === "login" ? "Log in" : "Create account";
@@ -146,20 +238,37 @@ async function onAuthed(data) {
   chip.hidden = false;
   chip.textContent = `${data.profile.name || data.profile.email} · ${data.profile.city}`;
   fillProfileForm(data.profile);
-  await Promise.all([refreshCart(), refreshOrders(), browseRestaurants()]);
+  const [, orders] = await Promise.all([refreshCart(), refreshOrders(), browseRestaurants()]);
+  const allergens = data.profile.allergens || [];
+  // Preference memory, made visible: if there is a past order, name the
+  // usual up front and offer it as a one-tap suggestion.
+  const usual = orders && orders.length && orders[0].items.length ? orders[0].items[0] : null;
   addMessage(
     "genie",
     `Hi ${data.profile.name || "there"}! I'm Genie. Your profile says ${data.profile.diet}` +
-      (data.profile.allergens.length
-        ? ` with allergens: ${data.profile.allergens.join(", ")}. `
-        : ". ") +
+      (allergens.length ? ` with allergens: ${allergens.join(", ")}. ` : ". ") +
+      (usual
+        ? `Your usual is ${usual.name} — say "order the usual again" and I'll set it up. `
+        : "") +
       "Tell me a dish, a cuisine, or just a mood — I'll find something safe and " +
-      "always confirm before placing an order."
+      "always confirm before placing an order. Bolo, aaj kya khaana hai?"
   );
-  setSuggestions(dietSuggestions());
+  setSuggestions(usual ? ["Order the usual again", ...dietSuggestions()] : dietSuggestions());
+  // Resume live tracking for an in-progress order after a reload.
+  if (orders && orders.length && orders[0].status !== "delivered") {
+    watchOrder(orders[0].order_id);
+  }
 }
 
 function showAuth() {
+  // Clear the previous user's UI so nothing leaks into the next login.
+  state.cart = null;
+  state.preview = null;
+  $("messages").innerHTML = "";
+  setSuggestions([]);
+  renderCart(null);
+  $("orders-body").innerHTML = "";
+  $("tracking-mini").innerHTML = "";
   $("auth-panel").hidden = false;
   $("app").hidden = true;
   $("mobile-nav").hidden = true;
@@ -173,19 +282,33 @@ function showAuth() {
 $("tab-login").addEventListener("click", () => setAuthMode("login"));
 $("tab-signup").addEventListener("click", () => setAuthMode("signup"));
 $("demo-btn").addEventListener("click", async () => {
+  const btn = $("demo-btn");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  const label = btn.textContent;
+  btn.textContent = "Waking the server…";
   try {
-    onAuthed(await api("/api/auth/demo", { method: "POST", body: "{}" }));
+    await onAuthed(await api("/api/auth/demo", { method: "POST", body: "{}" }));
   } catch (err) {
     showAuthError(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
   }
 });
-$("logout-btn").addEventListener("click", () => {
+function doLogout() {
   state.token = null;
   state.profile = null;
+  state.orders = [];
   localStorage.removeItem("twiggy_token");
   if (state.orderStreamAbort) state.orderStreamAbort.abort();
+  if ("speechSynthesis" in window) {
+    try { window.speechSynthesis.cancel(); } catch { /* no TTS */ }
+  }
   showAuth();
-});
+}
+$("logout-btn").addEventListener("click", doLogout);
+$("drawer-logout-btn").addEventListener("click", doLogout);
 function showAuthError(message) {
   const el = $("auth-error");
   el.textContent = message;
@@ -207,10 +330,15 @@ $("auth-form").addEventListener("submit", async (event) => {
     payload.budget = $("auth-budget").value ? Number($("auth-budget").value) : null;
     payload.address = $("auth-address").value.trim();
   }
+  const submit = $("auth-submit");
+  if (submit.disabled) return;
+  submit.disabled = true;
   try {
-    onAuthed(await api(path, { method: "POST", body: JSON.stringify(payload) }));
+    await onAuthed(await api(path, { method: "POST", body: JSON.stringify(payload) }));
   } catch (err) {
     showAuthError(err.message);
+  } finally {
+    submit.disabled = false;
   }
 });
 
@@ -288,12 +416,163 @@ function setSuggestions(suggestions) {
   });
 }
 
+/* ---------------- speak replies (TTS) ----------------
+   Clean the reply into something a human would say, pick a voice that
+   matches the reply's language (Hinglish -> hi-IN, else en-IN), and
+   queue it sentence by sentence so it sounds like talking, not like a
+   narrator reading punctuation aloud. */
+let cachedVoices = [];
+function loadVoices() {
+  try {
+    cachedVoices = window.speechSynthesis.getVoices() || [];
+  } catch { cachedVoices = []; }
+  return cachedVoices;
+}
+if ("speechSynthesis" in window) {
+  loadVoices(); // often empty on first call; voiceschanged fills it in
+  if (typeof window.speechSynthesis.addEventListener === "function") {
+    window.speechSynthesis.addEventListener("voiceschanged", loadVoices);
+  } else {
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+  }
+  const speakToggle = $("speak-toggle");
+  if (speakToggle) {
+    speakToggle.addEventListener("change", () => {
+      if (!speakToggle.checked) {
+        try { window.speechSynthesis.cancel(); } catch { /* no TTS */ }
+      }
+    });
+  }
+}
+
+function cleanForSpeech(text) {
+  let out = String(text ?? "");
+  out = out
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1") // markdown image -> alt text
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1") // markdown link -> link text
+    .replace(/https?:\/\/\S+/gi, " ") // URLs are not speakable
+    .replace(/\border\s+ord[-_ ]?[a-z0-9]{4,}\b/gi, "your order")
+    .replace(/\bord[-_ ]?[a-z0-9]{4,}\b/gi, "your order") // ord-xxxx ids
+    .replace(/~(\d)/g, "about $1")
+    .replace(/(\d)\s*\/\s*(\d)/g, "$1 out of $2") // spice 3/5
+    .replace(/₹\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/g, "$1 rupees")
+    .replace(/₹/g, " rupees ")
+    .replace(/(\d)\s*[×✕]\s*(\d+)/g, "$1, quantity $2") // 2 × 3 style
+    .replace(/\s*[×✕]\s*(\d+)/g, ", quantity $1") // Paneer × 2
+    .replace(/(\d+)\s*[×✕]\s*(?=[A-Za-z])/g, "$1 ") // 1 × Butter Chicken
+    .replace(/[×✕]/g, " quantity ")
+    .replace(/\s*=\s*/g, " is ") // totals: taxes 14 = 340 rupees
+    .replace(/(\d+(?:\.\d+)?)\s*%/g, "$1 percent")
+    .replace(/(\d)\s*min\b/gi, "$1 minutes")
+    .replace(/\bETA\b/g, "estimated time")
+    .replace(/(\d)\.(\d)/g, "$1 point $2") // 4.5 rating, not a full stop
+    .replace(/(\d)\.(\d)/g, "$1 point $2")
+    .replace(/≥/g, " at least ")
+    .replace(/≤/g, " at most ")
+    .replace(/[*_`#>|~^=<>\\]/g, " ") // markdown / symbol noise
+    .replace(/^\s*[-+•]\s+/gm, "") // bullet markers
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F\u200D]/gu, " ") // emoji
+    .replace(/[:;]-?[)DP(]/g, ". ") // emoticons like :( :) end the sentence
+    .replace(/[([{]/g, ", ") // brackets become a natural pause, content kept
+    .replace(/[)\]}]/g, ", ")
+    .replace(/\s*[—–]\s*/g, ", ") // em/en dashes
+    .replace(/\s+-\s+/g, ", ")
+    .replace(/_/g, " ")
+    .replace(/\s*\/\s*/g, ", ") // veg/non-veg, and/or
+    .replace(/&/g, " and ")
+    .replace(/\+/g, " plus ")
+    .replace(/["“”‘’]/g, "")
+    .replace(/\.{3,}|…/g, ". ")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.!?;:])/g, "$1")
+    .replace(/([,;:])(\s*[,;:])+/g, "$1")
+    .replace(/,\s*([.!?])/g, "$1")
+    .replace(/\.\s*\./g, ".")
+    .replace(/^[\s,;:]+/, "")
+    .trim()
+    .replace(/(^|[.!?]\s+)([a-z])/g, (m, pre, ch) => pre + ch.toUpperCase());
+  return out;
+}
+
+/* Hinglish replies deserve a Hindi voice; English ones an Indian
+   English voice. Strong Hinglish words count double so one "bhai"
+   is enough, while stray weak words need company. */
+function detectSpeechLang(text) {
+  const raw = String(text ?? "");
+  if (/[\u0900-\u097F]/.test(raw)) return "hi-IN"; // Devanagari
+  const strong = new Set([
+    "bhai", "chahiye", "khana", "khaana", "khaali", "arre", "matlab",
+    "nahi", "nahin", "haan", "rakho", "dikhao", "batao", "bolo", "karein",
+    "karo", "sasta", "mehenga", "bhook", "pet", "intezaar", "gadbad",
+    "milega", "hoga", "raha", "rahi", "gaya", "gayi", "aaj", "abhi",
+    "kuch", "thoda", "bahut", "toh", "bhi", "aur", "yaar", "bas",
+    "dun", "doon", "karun", "jayega", "aayega", "logon", "wala", "wali",
+  ]);
+  const weak = new Set([
+    "hai", "hain", "kya", "kar", "mein", "ka", "ki", "ke", "ko", "se",
+    "aur", "ya", "ho", "tha", "thi", "ge", "ga", "gi", "na", "mat",
+  ]);
+  let score = 0;
+  raw.toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/).forEach((word) => {
+    if (strong.has(word)) score += 2;
+    else if (weak.has(word)) score += 1;
+  });
+  return score >= 2 ? "hi-IN" : "en-IN";
+}
+
+function pickVoice(lang) {
+  const voices = cachedVoices.length ? cachedVoices : loadVoices();
+  if (!voices.length) return null;
+  const norm = (v) => String(v.lang || "").toLowerCase().replace(/_/g, "-");
+  const score = (voice) => {
+    const voiceLang = norm(voice);
+    let points = 0;
+    if (voiceLang === lang.toLowerCase()) points += 100;
+    else if (voiceLang.startsWith(lang.slice(0, 2))) points += 60;
+    else if (voiceLang.startsWith("en-in")) points += 40; // Indian English fallback
+    else if (voiceLang.startsWith("en")) points += 20;
+    if (/india|indian|hindi/i.test(voice.name || "")) points += 15;
+    if (/google|microsoft|natural|neural|premium|enhanced/i.test(voice.name || "")) points += 8;
+    if (voice.default) points += 1;
+    return points;
+  };
+  const best = [...voices].sort((a, b) => score(b) - score(a))[0];
+  return score(best) > 0 ? best : null;
+}
+
 function speak(text) {
-  if (!$("speak-toggle").checked || !("speechSynthesis" in window)) return;
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text.replace(/₹/g, "rupees "));
-  utterance.rate = 1.02;
-  window.speechSynthesis.speak(utterance);
+  const toggle = $("speak-toggle");
+  if (!toggle || !toggle.checked || !("speechSynthesis" in window)) return;
+  try {
+    const cleaned = cleanForSpeech(text);
+    if (!cleaned) return;
+    const lang = detectSpeechLang(text);
+    const voice = pickVoice(lang);
+    window.speechSynthesis.cancel(); // never talk over the last reply
+    // Sentence chunks keep prosody natural and dodge Chrome's habit of
+    // cutting off very long utterances; over-long sentences split on
+    // commas too.
+    const sentences = cleaned.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [cleaned];
+    const chunks = [];
+    sentences.forEach((sentence) => {
+      let rest = sentence.trim();
+      while (rest.length > 180) {
+        const cut = rest.lastIndexOf(",", 180);
+        if (cut < 60) break;
+        chunks.push(rest.slice(0, cut + 1).trim());
+        rest = rest.slice(cut + 1).trim();
+      }
+      if (rest) chunks.push(rest);
+    });
+    chunks.forEach((chunk) => {
+      const utterance = new SpeechSynthesisUtterance(chunk);
+      if (voice) utterance.voice = voice;
+      utterance.lang = (voice && voice.lang) || lang;
+      utterance.rate = lang === "hi-IN" ? 0.98 : 1.0;
+      utterance.pitch = 1.02;
+      window.speechSynthesis.speak(utterance);
+    });
+  } catch { /* TTS is a bonus; never break the chat over it */ }
 }
 
 /* Parse an SSE stream from a fetch response body. */
@@ -304,7 +583,7 @@ async function readSse(response, handlers) {
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
     let boundary;
     while ((boundary = buffer.indexOf("\n\n")) >= 0) {
       const block = buffer.slice(0, boundary);
@@ -322,15 +601,21 @@ async function readSse(response, handlers) {
   }
 }
 
+let chatBusy = false;
 async function sendChat(message) {
   const text = (message || "").trim();
-  if (!text) return;
+  if (!text || chatBusy) return;
+  chatBusy = true;
+  $("chat-send").disabled = true;
   addMessage("user", text);
   $("chat-input").value = "";
   setSuggestions([]);
-  const bubble = addMessage("genie", "");
+  const bubble = addMessage("genie", "Genie soch raha hai…");
+  bubble.classList.add("msg-typing");
   const trace = [];
   let reply = "";
+  let sawEvent = false;
+  let sawDone = false;
   try {
     const response = await fetch("/api/genie/chat/stream", {
       method: "POST",
@@ -342,7 +627,7 @@ async function sendChat(message) {
     });
     if (!response.ok) throw new Error("Chat request failed (" + response.status + ")");
     await readSse(response, {
-      tool_call: (data) => trace.push({ tool: data.tool, arguments: data.arguments }),
+      tool_call: (data) => { sawEvent = true; trace.push({ tool: data.tool, arguments: data.arguments }); },
       tool_result: (data) => {
         const entry = [...trace].reverse().find((t) => t.tool === data.tool && !t.result && !t.error);
         if (entry) {
@@ -350,25 +635,41 @@ async function sendChat(message) {
           else entry.result = data.result;
         }
       },
-      cart_update: (cart) => renderCart(cart),
+      cart_update: (cart) => { sawEvent = true; renderCart(cart); },
       order_update: () => refreshOrders(),
       text: (data) => {
+        sawEvent = true;
         reply += data.chunk;
         bubble.textContent = reply;
         $("messages").scrollTop = $("messages").scrollHeight;
       },
       done: (data) => {
+        sawEvent = true;
+        sawDone = true;
         reply = data.reply;
         state.preview = data.preview;
         renderCart(data.cart);
         setSuggestions(data.suggestions);
         if (data.profile) applyProfile(data.profile);
         refreshProfile();
-        if (data.order) refreshOrders();
+        if (data.order) { refreshOrders(); watchOrder(data.order.order_id); celebrateOrder(data.order); }
       },
     });
+    if (!sawDone) throw new Error("stream ended early");
   } catch (err) {
-    // Fallback to the non-streaming endpoint.
+    if (sawEvent) {
+      // The server already acted on this message; re-sending it would
+      // execute the same action twice. Show the error, resync the cart.
+      reply = reply || "Arre, connection beech mein drop ho gaya — ghabrao mat, your cart is up to date on the right. Please check before repeating that.";
+      refreshCart();
+      bubble.remove();
+      addMessage("genie", reply, trace);
+      speak(reply);
+      chatBusy = false;
+      $("chat-send").disabled = false;
+      return;
+    }
+    // No events received: safe to fall back to the non-streaming endpoint.
     try {
       const data = await api("/api/genie/chat", {
         method: "POST",
@@ -381,14 +682,16 @@ async function sendChat(message) {
       setSuggestions(data.suggestions);
       if (data.profile) applyProfile(data.profile);
       refreshProfile();
-      if (data.order) refreshOrders();
+      if (data.order) { refreshOrders(); celebrateOrder(data.order); }
     } catch (fallbackErr) {
-      reply = "Sorry, something went wrong: " + fallbackErr.message;
+      reply = "Arre, kuch gadbad ho gayi — " + fallbackErr.message + ". Ek baar phir try karo?";
     }
   }
   bubble.remove();
   addMessage("genie", reply, trace);
   speak(reply);
+  chatBusy = false;
+  $("chat-send").disabled = false;
 }
 
 $("chat-form").addEventListener("submit", (event) => {
@@ -396,17 +699,31 @@ $("chat-form").addEventListener("submit", (event) => {
   sendChat($("chat-input").value);
 });
 
-/* Voice input (Web Speech API, graceful fallback). */
+/* Voice input (Web Speech API, graceful fallback).
+   Chrome's speech service is a network service, so a transient
+   "network" error gets one automatic retry before we fall back to
+   typing. Tapping the mic again stops listening. Every failure path
+   ends with the button reset and focus in the text box, so voice can
+   never leave the chat stuck. */
 let voiceListening = false;
+let activeRecognition = null;
 $("voice-btn").addEventListener("click", async () => {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const note = $("voice-note");
   const btn = $("voice-btn");
   const input = $("chat-input");
-  if (voiceListening) return;
+  if (voiceListening) {
+    // Second tap = stop. onend does the cleanup.
+    if (activeRecognition) {
+      try { activeRecognition.stop(); } catch { /* already stopped */ }
+    }
+    return;
+  }
   if (!Recognition) {
     note.hidden = false;
-    note.textContent = "Voice input isn't supported in this browser — typing works great too.";
+    note.textContent =
+      "Voice input isn't supported in this browser (Chrome works best) — typing works great too, bolo likh ke.";
+    input.focus();
     return;
   }
   // Ask for mic permission up front so a blocked mic shows a clear,
@@ -421,30 +738,36 @@ $("voice-btn").addEventListener("click", async () => {
         err && err.name === "NotFoundError"
           ? "No microphone found — connect one, or type your order."
           : "Microphone is blocked. Allow mic access for this site in your browser's site settings, then tap the mic again.";
+      input.focus();
       return;
     }
   }
   voiceListening = true;
-  btn.disabled = true;
   btn.classList.add("listening");
   btn.setAttribute("aria-pressed", "true");
+  btn.setAttribute("aria-label", "Stop voice input");
   const finish = () => {
     voiceListening = false;
-    btn.disabled = false;
+    activeRecognition = null;
     btn.classList.remove("listening");
     btn.removeAttribute("aria-pressed");
+    btn.setAttribute("aria-label", "Voice input");
   };
   let session = 0;
-  const listen = (lang, isRetry) => {
+  const listen = (lang, attempt) => {
     const mySession = ++session;
     const recognition = new Recognition();
+    activeRecognition = recognition;
     recognition.lang = lang;
     recognition.continuous = false;
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
     let sent = false;
+    let settled = false;
     note.hidden = false;
-    note.textContent = "Listening… speak now.";
+    note.textContent = attempt === "network-retry"
+      ? "Speech service hiccup — ek baar phir try kar raha hoon, speak now."
+      : "Listening… speak now. (English ya Hinglish, dono chalega.)";
     recognition.onresult = (event) => {
       let interim = "";
       let final = "";
@@ -460,6 +783,7 @@ $("voice-btn").addEventListener("click", async () => {
       }
       if (final.trim() && !sent) {
         sent = true;
+        settled = true;
         note.hidden = true;
         finish();
         sendChat(final.trim());
@@ -467,11 +791,24 @@ $("voice-btn").addEventListener("click", async () => {
     };
     recognition.onerror = (event) => {
       const code = event && event.error;
-      if (code === "aborted") return; // user/system stopped it; stay silent
-      if (code === "no-speech" && !isRetry) {
-        listen("hi-IN", true); // one automatic retry in Hindi
+      if (code === "aborted") return; // user/system stopped it; onend cleans up
+      if (code === "no-speech" && attempt === "first") {
+        settled = true;
+        listen("hi-IN", "hindi-retry"); // one automatic retry in Hindi
         return;
       }
+      if (code === "network" && attempt !== "network-retry") {
+        // Chrome's recogniser needs its network speech service; one
+        // short-delay retry rides out transient failures.
+        settled = true;
+        note.hidden = false;
+        note.textContent = "Speech service hiccup — retrying once…";
+        setTimeout(() => {
+          if (voiceListening && mySession === session) listen(lang, "network-retry");
+        }, 700);
+        return;
+      }
+      settled = true;
       note.hidden = false;
       note.textContent =
         code === "not-allowed" || code === "service-not-allowed"
@@ -479,14 +816,17 @@ $("voice-btn").addEventListener("click", async () => {
           : code === "no-speech"
             ? "Couldn't hear anything — speak a bit closer to the mic and try again."
             : code === "network"
-              ? "Speech service is unreachable right now — please type your order instead."
+              ? "Speech service is unreachable right now (it needs Chrome's network service) — type your order instead, Genie samajh jayega."
               : code === "audio-capture"
                 ? "No microphone found — connect one, or type your order."
                 : "Couldn't hear that — please try again or type.";
+      finish();
+      input.focus();
     };
     recognition.onend = () => {
       if (mySession !== session) return; // a retry session took over
-      if (!sent && note.textContent.startsWith("Listening")) note.hidden = true;
+      if (settled) return; // sent, final error, or a retry is pending
+      if (note.textContent.startsWith("Listening")) note.hidden = true;
       finish();
     };
     try {
@@ -495,9 +835,10 @@ $("voice-btn").addEventListener("click", async () => {
       note.hidden = false;
       note.textContent = "Couldn't start voice input — please try again or type.";
       finish();
+      input.focus();
     }
   };
-  listen("en-IN", false);
+  listen("en-IN", "first");
 });
 
 /* ---------------- cart ---------------- */
@@ -508,8 +849,19 @@ async function refreshCart() {
   } catch { /* not logged in yet */ }
 }
 
+let lastCartTotal = null;
 function renderCart(cart) {
   state.cart = cart;
+  const newTotal = cart && cart.items && cart.items.length ? cart.total : 0;
+  if (lastCartTotal !== null && newTotal !== lastCartTotal && newTotal > 0) {
+    const card = document.querySelector(".rail .card");
+    if (card) {
+      card.classList.remove("cart-pulse");
+      void card.offsetWidth;
+      card.classList.add("cart-pulse");
+    }
+  }
+  lastCartTotal = newTotal;
   const count = cart && cart.items ? cart.items.reduce((n, i) => n + i.quantity, 0) : 0;
   ["cart-badge", "cart-badge-mobile"].forEach((id) => {
     const badge = $(id);
@@ -519,7 +871,7 @@ function renderCart(cart) {
   const body = $("cart-body");
   const actions = $("cart-actions");
   if (!cart || !cart.items.length) {
-    body.innerHTML = '<div class="empty-state"><strong>Your cart is empty</strong>Ask Genie for something tasty, or browse restaurants and add from a menu.</div>';
+    body.innerHTML = '<div class="empty-state"><strong>Cart khaali hai, pet bhi.</strong>Kuch order karein? Ask Genie for something tasty, or browse restaurants and add from a menu.</div>';
     actions.innerHTML = "";
     return;
   }
@@ -532,9 +884,9 @@ function renderCart(cart) {
             <strong>${esc(item.name)}</strong>
             <div class="muted small">${esc(item.restaurant_name)} · ${money(item.unit_price)} each</div>
             <div class="qty-controls">
-              <button data-qty="${item.dish_id}|${item.quantity - 1}" aria-label="Decrease">−</button>
-              <span>${item.quantity}</span>
-              <button data-qty="${item.dish_id}|${item.quantity + 1}" aria-label="Increase">+</button>
+              <button data-qty="${item.dish_id}|${item.quantity - 1}" aria-label="Decrease quantity of ${esc(item.name)}">−</button>
+              <span aria-label="Quantity ${item.quantity}">${item.quantity}</span>
+              <button data-qty="${item.dish_id}|${item.quantity + 1}" aria-label="Increase quantity of ${esc(item.name)}">+</button>
             </div>
           </div>
           <strong>${money(item.line_total)}</strong>
@@ -553,13 +905,20 @@ function renderCart(cart) {
       : "");
   body.querySelectorAll("[data-qty]").forEach((button) => {
     button.addEventListener("click", async () => {
-      const [dishId, qty] = button.dataset.qty.split("|");
-      const data = await api(`/api/cart/items/${dishId}`, {
-        method: "PUT",
-        body: JSON.stringify({ quantity: Number(qty) }),
-      });
-      state.preview = null;
-      renderCart(data.cart);
+      if (button.disabled) return;
+      body.querySelectorAll("[data-qty]").forEach((b) => { b.disabled = true; });
+      try {
+        const [dishId, qty] = button.dataset.qty.split("|");
+        const data = await api(`/api/cart/items/${dishId}`, {
+          method: "PUT",
+          body: JSON.stringify({ quantity: Number(qty) }),
+        });
+        state.preview = null;
+        renderCart(data.cart);
+      } catch (err) {
+        toast(err.message, "error");
+        refreshCart();
+      }
     });
   });
   actions.innerHTML = `
@@ -577,15 +936,36 @@ function renderCart(cart) {
   });
   const confirmBtn = $("confirm-btn");
   if (confirmBtn) {
+    // Budget guardrail: over-budget / large orders need an explicit second
+    // confirmation in the UI, mirroring the chat double-ask. First click
+    // arms it and explains; second click sends confirm_over_budget.
+    if (state.preview.requires_extra_confirmation) {
+      confirmBtn.textContent =
+        `Above your budget — sure? Place anyway · ${money(state.preview.total)}`;
+    }
     confirmBtn.addEventListener("click", async () => {
+      if (confirmBtn.disabled) return;
+      if (state.preview.requires_extra_confirmation && !confirmBtn.dataset.armed) {
+        confirmBtn.dataset.armed = "1";
+        confirmBtn.textContent =
+          `Pakka? Tap again to place · ${money(state.preview.total)}`;
+        addMessage("genie",
+          "Ye total tumhare budget se upar hai. Pakka place karun? " +
+          "Confirm button dobara dabao, ya cart halka kar lo.");
+        return;
+      }
+      confirmBtn.disabled = true;
       try {
         const order = await api("/api/orders", {
           method: "POST",
-          body: JSON.stringify({ confirmation_id: state.preview.confirmation_id }),
+          body: JSON.stringify({
+            confirmation_id: state.preview.confirmation_id,
+            confirm_over_budget: Boolean(state.preview.requires_extra_confirmation),
+          }),
         });
         state.preview = null;
-        addMessage("genie", order.message);
-        toast(order.message, "success");
+        addMessage("genie", order.message + " Bas, kitchen ko bol diya hai — ab tracking dekhte raho.");
+        toast(order.message, "success"); celebrateOrder(order);
         await Promise.all([refreshCart(), refreshOrders()]);
         watchOrder(order.order_id);
       } catch (err) {
@@ -598,9 +978,13 @@ function renderCart(cart) {
 }
 
 $("clear-cart-btn").addEventListener("click", async () => {
-  const data = await api("/api/cart", { method: "DELETE" });
-  state.preview = null;
-  renderCart(data.cart);
+  try {
+    const data = await api("/api/cart", { method: "DELETE" });
+    state.preview = null;
+    renderCart(data.cart);
+  } catch (err) {
+    toast(err.message, "error");
+  }
 });
 
 /* ---------------- orders ---------------- */
@@ -613,12 +997,13 @@ function timelineHtml(order) {
 async function refreshOrders() {
   try {
     const data = await api("/api/orders");
+    state.orders = data.orders;
     const body = $("orders-body");
     const mini = $("tracking-mini");
     if (!data.orders.length) {
-      body.innerHTML = '<div class="card empty-state"><strong>No orders yet</strong>Place one with Genie and live tracking will show up here.</div>';
-      mini.innerHTML = '<p class="muted">No orders yet. Your live tracking will appear here.</p>';
-      return;
+      body.innerHTML = '<div class="card empty-state"><strong>No orders yet — pet khaali, list bhi khaali.</strong>Place one with Genie and live tracking will show up here.</div>';
+      mini.innerHTML = '<p class="muted">No orders yet — pet khaali, tracking bhi khaali. Your live tracking will appear here once you order.</p>';
+      return data.orders;
     }
     const orderHtml = (order, compact) => `
         <div class="${compact ? "" : "order-card"}">
@@ -633,27 +1018,104 @@ async function refreshOrders() {
             ? `<button class="btn btn-ghost btn-small" data-advance="${order.order_id}">Simulate next stage</button>
                <button class="btn btn-ghost btn-small" data-watch="${order.order_id}">Live updates</button>`
             : ""}
+          <button class="btn btn-secondary btn-small" data-reorder="${order.order_id}"
+            aria-label="Reorder ${esc(order.items.map((i) => i.name).join(", "))}">Reorder</button>
         </div>`;
     body.innerHTML = data.orders.map((order) => orderHtml(order, false)).join("");
     mini.innerHTML = orderHtml(data.orders[0], true);
     document.querySelectorAll("[data-advance]").forEach((button) => {
       button.addEventListener("click", async () => {
-        await api(`/api/orders/${button.dataset.advance}/advance`, { method: "POST", body: "{}" });
+        if (button.disabled) return;
+        button.disabled = true;
+        try {
+          await api(`/api/orders/${button.dataset.advance}/advance`, { method: "POST", body: "{}" });
+        } catch (err) {
+          toast(err.message, "error");
+        }
         refreshOrders();
       });
     });
     document.querySelectorAll("[data-watch]").forEach((button) => {
-      button.addEventListener("click", () => watchOrder(button.dataset.watch));
+      button.addEventListener("click", () => {
+        toast("Live tracking on — updates will land in the Genie chat.", "success");
+        watchOrder(button.dataset.watch);
+      });
     });
-  } catch { /* ignore */ }
+    document.querySelectorAll("[data-reorder]").forEach((button) => {
+      button.addEventListener("click", () => reorderOrder(button.dataset.reorder, button));
+    });
+    return data.orders;
+  } catch { return state.orders; }
 }
 $("refresh-orders-btn").addEventListener("click", refreshOrders);
 
-/* Live order tracking over SSE; updates the panel and announces in chat. */
-async function watchOrder(orderId) {
+/* One-tap reorder of any past order, through the same cart API (so
+   allergen/diet/closed guardrails still refuse in code). Items are
+   added to the current cart; nothing is placed without preview +
+   explicit confirmation, exactly like every other path. */
+async function reorderOrder(orderId, button) {
+  const order = state.orders.find((o) => o.order_id === orderId);
+  if (!order || (button && button.disabled)) return;
+  if (button) button.disabled = true;
+  const added = [];
+  const skipped = [];
+  let cart = null;
+  for (const item of order.items) {
+    try {
+      const data = await api("/api/cart/items", {
+        method: "POST",
+        body: JSON.stringify({ dish_id: item.dish_id, quantity: item.quantity }),
+      });
+      cart = data.cart;
+      added.push(item.name);
+    } catch (err) {
+      skipped.push(`${item.name} (${err.message})`);
+    }
+  }
+  state.preview = null;
+  if (added.length) {
+    // Fetch a real preview so the cart's Confirm button carries a valid
+    // confirmation_id — a chat "yes" would have no pending confirmation
+    // to act on after a REST-side reorder.
+    try {
+      state.preview = await api("/api/orders/preview", { method: "POST", body: "{}" });
+    } catch { state.preview = null; }
+  }
+  if (cart) renderCart(cart);
+  else refreshCart();
+  // On mobile the cart is its own tab; on desktop it sits beside chat.
+  switchView(window.matchMedia("(max-width: 860px)").matches && added.length ? "cart" : "genie");
+  if (added.length) {
+    addMessage(
+      "genie",
+      `Wahi wala phir se! Added ${added.join(", ")} to your cart` +
+        (skipped.length ? `. Skipped ${skipped.join("; ")}` : "") +
+        (state.preview
+          ? `. ${state.preview.message} Confirm button cart mein ready hai — order tabhi, jab tum haan bolo.`
+          : ". Preview kar lo cart se, phir confirm.")
+    );
+    toast("Reorder added to cart — preview ready, confirm when you are.", "success");
+    setSuggestions([]);
+  } else {
+    addMessage(
+      "genie",
+      `Arre, that order can't be re-added right now: ${skipped.join("; ")}. ` +
+        "Kuch aur safe option dun?"
+    );
+    setSuggestions(dietSuggestions());
+  }
+  if (button) button.disabled = false;
+}
+
+/* Live order tracking over SSE; updates the panel and announces each
+   status change in chat. The first snapshot is a baseline, not an
+   announcement (the user was just told the order was placed), and a
+   dropped stream reconnects a few times instead of going silent. */
+async function watchOrder(orderId, reconnects = 0, lastStatus = null) {
   if (state.orderStreamAbort) state.orderStreamAbort.abort();
   const controller = new AbortController();
   state.orderStreamAbort = controller;
+  let delivered = lastStatus === "delivered";
   try {
     const response = await fetch(`/api/orders/${orderId}/events`, {
       headers: { Authorization: "Bearer " + state.token },
@@ -663,14 +1125,25 @@ async function watchOrder(orderId) {
     await readSse(response, {
       order_update: (order) => {
         refreshOrders();
-        addMessage("system", `Order ${order.order_id}: ${order.status_label}`);
+        if (order.status === lastStatus) return;
+        const isBaseline = lastStatus === null;
+        lastStatus = order.status;
+        if (order.status === "delivered") delivered = true;
+        if (isBaseline) return;
         if (order.status === "delivered") {
-          addMessage("genie", `Delivered! Enjoy your meal. Want the usual again next time?`);
+          addMessage("genie", "Delivered! Khana aa gaya, ab phone side mein — enjoy your meal. Want the usual again next time?");
           setSuggestions(["Order the usual again", "Track my order"]);
+        } else {
+          addMessage("system", `Order ${order.order_id}: ${order.status_label} — bas thoda intezaar.`);
         }
       },
     });
   } catch { /* aborted or offline */ }
+  if (!delivered && !controller.signal.aborted && state.token && reconnects < 3) {
+    setTimeout(() => {
+      if (state.orderStreamAbort === controller) watchOrder(orderId, reconnects + 1, lastStatus);
+    }, 3000 * (reconnects + 1));
+  }
 }
 
 /* ---------------- restaurants & menus ---------------- */
@@ -688,11 +1161,11 @@ async function browseRestaurants() {
   if ($("browse-open").checked) params.set("open_only", "true");
   params.set("limit", "24");
   const grid = $("restaurants");
-  grid.innerHTML = '<p class="muted">Loading restaurants…</p>';
+  grid.innerHTML = '<p class="muted">Loading restaurants… ek minute, menu khol raha hoon.</p>';
   try {
     const data = await api("/api/restaurants?" + params.toString());
     if (!data.restaurants.length) {
-      grid.innerHTML = '<p class="muted">No restaurants match. Try another city or cuisine.</p>';
+      grid.innerHTML = '<p class="muted">Arre, yahan kuch nahi mila. Try another city or cuisine — khana kahin toh hoga.</p>';
       return;
     }
     const artFor = (cuisine) => ({
@@ -717,8 +1190,9 @@ async function browseRestaurants() {
             </div>
             <p class="muted small">${esc(r.description)}</p>
             <div class="restaurant-meta">ETA ~${r.eta_minutes} min · ${r.distance_km} km · dishes from ${money(r.min_dish_price)}</div>
-            <button class="btn btn-secondary btn-small" data-menu="${r.id}" ${r.is_open ? "" : "disabled"}>
-              ${r.is_open ? "View menu" : "Closed"}
+            <button class="btn btn-secondary btn-small" data-menu="${r.id}"
+              aria-label="View menu of ${esc(r.name)}${r.is_open ? "" : " (currently closed)"}">
+              ${r.is_open ? "View menu" : "View menu · closed"}
             </button>
           </div>
         </article>`
@@ -739,9 +1213,11 @@ $("browse-form").addEventListener("submit", (event) => {
 async function showMenu(restaurantId) {
   const panel = $("menu-panel");
   const body = $("menu-body");
+  lastFocused = document.activeElement;
   panel.hidden = false;
   $("menu-overlay").hidden = false;
-  body.innerHTML = '<p class="muted">Loading menu…</p>';
+  $("menu-close").focus();
+  body.innerHTML = '<p class="muted">Loading menu… khana list aa rahi hai.</p>';
   try {
     const data = await api(`/api/restaurants/${restaurantId}/menu`);
     $("menu-title").textContent = `${data.restaurant.name} · ${data.restaurant.cuisine} · ${data.restaurant.city}`;
@@ -763,13 +1239,16 @@ async function showMenu(restaurantId) {
           </div>
           <div class="menu-price">
             <div><strong>${money(dish.price)}</strong></div>
-            <button class="btn btn-primary btn-small" data-add="${dish.id}">Add</button>
+            <button class="btn btn-primary btn-small" data-add="${dish.id}"
+              aria-label="Add ${esc(dish.name)} to cart">Add</button>
           </div>
         </div>`
       )
       .join("");
     body.querySelectorAll("[data-add]").forEach((button) => {
       button.addEventListener("click", async () => {
+        if (button.disabled) return;
+        button.disabled = true;
         try {
           const data = await api("/api/cart/items", {
             method: "POST",
@@ -790,6 +1269,8 @@ async function showMenu(restaurantId) {
                 ? ` A safe alternative is ${alt.name} from ${alt.restaurant_name} (${money(alt.price)}). Ask me in chat and I'll add it.`
                 : "")
           );
+        } finally {
+          button.disabled = false;
         }
       });
     });
@@ -803,7 +1284,12 @@ $("menu-close").addEventListener("click", closeMenu);
 checkHealth();
 setAuthMode("login");
 const bootParams = new URLSearchParams(window.location.search);
-if (state.token) {
+if (bootParams.get("demo") === "1") {
+  // Deep link must land in the demo even with a stale/own token present.
+  api("/api/auth/demo", { method: "POST", body: "{}" })
+    .then(onAuthed)
+    .catch(() => showAuth());
+} else if (state.token) {
   api("/api/profile")
     .then((data) => onAuthed({ token: state.token, profile: data.profile }))
     .catch(() => {
@@ -811,10 +1297,6 @@ if (state.token) {
       localStorage.removeItem("twiggy_token");
       showAuth();
     });
-} else if (bootParams.get("demo") === "1") {
-  api("/api/auth/demo", { method: "POST", body: "{}" })
-    .then(onAuthed)
-    .catch(() => showAuth());
 } else {
   showAuth();
 }

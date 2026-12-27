@@ -54,7 +54,9 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS tokens (
     token_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id),
-    created_at REAL NOT NULL
+    created_at REAL NOT NULL,
+    expires_at REAL,
+    revoked_at REAL
 );
 CREATE TABLE IF NOT EXISTS restaurants (
     id TEXT PRIMARY KEY,
@@ -95,6 +97,7 @@ CREATE TABLE IF NOT EXISTS confirmations (
     preview TEXT NOT NULL,
     expires_at REAL NOT NULL,
     used_at REAL,
+    budget_ack_at REAL,
     order_id TEXT,
     created_at REAL NOT NULL
 );
@@ -121,11 +124,34 @@ CREATE TABLE IF NOT EXISTS conversations (
 """
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Additive migrations for databases created by older builds.
+
+    Token expiry/revocation and the budget-acknowledgement timestamp were
+    added after first deploy; existing rows keep working (legacy tokens
+    get an expiry of created_at + 7 days, matching new-token TTL).
+    """
+    token_cols = {row[1] for row in conn.execute("PRAGMA table_info(tokens)")}
+    if "expires_at" not in token_cols:
+        conn.execute("ALTER TABLE tokens ADD COLUMN expires_at REAL")
+    if "revoked_at" not in token_cols:
+        conn.execute("ALTER TABLE tokens ADD COLUMN revoked_at REAL")
+    conn.execute(
+        "UPDATE tokens SET expires_at = created_at + ? WHERE expires_at IS NULL",
+        (7 * 24 * 3600,),
+    )
+    conf_cols = {row[1] for row in conn.execute("PRAGMA table_info(confirmations)")}
+    if "budget_ack_at" not in conf_cols:
+        conn.execute("ALTER TABLE confirmations ADD COLUMN budget_ack_at REAL")
+    conn.commit()
+
+
 def init_db() -> None:
     conn = connect()
     try:
         conn.executescript(SCHEMA)
         conn.commit()
+        _migrate(conn)
         _seed_dataset(conn)
         _seed_demo_user(conn)
     finally:

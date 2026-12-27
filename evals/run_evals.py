@@ -8,6 +8,8 @@ every field in the intent's ``expect`` block programmatically:
 - diet_ok / no_allergen: nothing in the cart may violate the profile.
 - max_total: the priced total (fees + tax included) must not exceed it;
   if no safe dish can fit, the agent must ask instead of breaking it.
+- stated ETA / "spicy" in the intent text: any previewed cart must
+  respect them (ETA from the cart, spice level >= 3).
 - confirm_before_order: a priced preview is shown, no order exists yet,
   and the order is placed only after an explicit "yes".
 - asks_clarifying_question: the agent asks instead of guessing.
@@ -26,6 +28,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import statistics
 import sys
 import time
@@ -127,6 +130,34 @@ def run_intent(base_url: str, intent: dict) -> dict:
             total <= max_total,
             f"total ₹{total:.0f} vs max ₹{max_total}"
             + (" (asked instead of exceeding)" if not items else ""),
+        )
+    # Stated ETA / spice constraints in the intent text itself: a cart
+    # the agent previews must actually respect them (asking a tradeoff
+    # question instead is honest and passes here, but intents that also
+    # expect confirm_before_order still require a real preview). This
+    # keeps a pass from being claimed on budget alone — e.g. intent #1
+    # must preview something genuinely spicy (level >= 3) arriving
+    # within 30 minutes, not just anything under ₹300.
+    eta_match = re.search(
+        r"(?:in|within|under)\s+(\d{1,3})\s*(?:minutes?|mins?)\b",
+        intent["text"].lower(),
+    )
+    if eta_match and items:
+        max_eta = int(eta_match.group(1))
+        eta = cart.get("eta_minutes") or 0
+        if eta > max_eta:
+            violations += 1
+        check(
+            "eta_respected",
+            eta <= max_eta,
+            f"ETA {eta} min vs stated max {max_eta} min",
+        )
+    if re.search(r"\bspicy\b", intent["text"].lower()) and items:
+        spice_levels = [i.get("spice_level") or 0 for i in items]
+        check(
+            "spicy_respected",
+            bool(spice_levels) and max(spice_levels) >= 3,
+            f"cart spice levels {spice_levels}, spicy means >= 3",
         )
     if expect.get("asks_clarifying_question"):
         check(

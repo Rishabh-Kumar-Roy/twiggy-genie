@@ -45,8 +45,17 @@ app.add_middleware(
 async def no_cache_frontend(request: Request, call_next):
     """Never let browsers pair new HTML with stale cached CSS/JS."""
     response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if request.url.path.startswith(("/api/", "/mcp")):
+        # Authenticated/profile/order data must not be cached by proxies.
+        response.headers["Cache-Control"] = "no-store"
     if request.url.path == "/" or request.url.path.startswith("/static/"):
         response.headers["Cache-Control"] = "no-cache"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data:; "
+            "style-src 'self' 'unsafe-inline'; script-src 'self'"
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
 
@@ -110,7 +119,8 @@ async def signup(payload: dict = Body(...)):
     )
     token = services.create_token(user["id"])
     profile = services.public_profile(user)
-    return {"token": token, "user": profile, "profile": profile}
+    return {"token": token, "token_expires_at": services.token_expires_at(token),
+            "user": profile, "profile": profile}
 
 
 @app.post("/api/auth/login")
@@ -118,7 +128,8 @@ async def login(payload: dict = Body(...)):
     user = services.authenticate(payload.get("email") or "", payload.get("password") or "")
     token = services.create_token(user["id"])
     profile = services.public_profile(user)
-    return {"token": token, "user": profile, "profile": profile}
+    return {"token": token, "token_expires_at": services.token_expires_at(token),
+            "user": profile, "profile": profile}
 
 
 @app.post("/api/auth/demo")
@@ -130,7 +141,37 @@ async def demo_login():
     )
     token = services.create_token(user["id"])
     profile = services.public_profile(user)
-    return {"token": token, "user": profile, "profile": profile}
+    return {"token": token, "token_expires_at": services.token_expires_at(token),
+            "user": profile, "profile": profile}
+
+
+@app.post("/api/auth/logout")
+async def logout(request: Request):
+    """Revoke the presented token (this session only). Idempotent."""
+    current_user(request)
+    services.revoke_token(bearer_token(request))
+    return {"message": "Logged out. This token has been revoked."}
+
+
+@app.post("/api/auth/refresh")
+async def refresh(request: Request):
+    """Rotate a still-valid token before its 7-day expiry: the old token
+    is revoked and a fresh one issued. Expired tokens must log in again."""
+    current_user(request)
+    token = services.refresh_token(bearer_token(request))
+    return {"token": token, "token_expires_at": services.token_expires_at(token)}
+
+
+@app.post("/api/auth/change-password")
+async def change_password(request: Request, payload: dict = Body(...)):
+    """Requires the current password; revokes every other session."""
+    user = current_user(request)
+    return services.change_password(
+        user,
+        payload.get("current_password") or payload.get("old_password"),
+        payload.get("new_password") or payload.get("password"),
+        keep_token=bearer_token(request),
+    )
 
 
 @app.get("/api/profile")
@@ -215,7 +256,18 @@ async def preview_order(request: Request):
 @app.post("/api/orders")
 async def place_order(request: Request, payload: dict = Body(...)):
     user = current_user(request)
-    return services.place_order(user, payload.get("confirmation_id"))
+    # confirm_over_budget may only be sent after the user has explicitly
+    # agreed to an over-budget / over-₹2000 total (see preview_order's
+    # requires_extra_confirmation). Without it the service refuses.
+    return services.place_order(
+        user,
+        payload.get("confirmation_id"),
+        confirm_over_budget=payload.get("confirm_over_budget", False),
+        acknowledge_budget=payload.get("acknowledge_budget"),
+        extra_confirmation=payload.get(
+            "extra_confirmation", payload.get("confirmed_over_budget")
+        ),
+    )
 
 
 @app.get("/api/orders")
@@ -347,7 +399,9 @@ async def mcp_post(request: Request):
                 "error": {
                     "code": -32001,
                     "message": "Unauthorized: send Authorization: Bearer <token>. "
-                    "Get a token via signup/login or POST /api/eval/token.",
+                    "Get a token via signup/login or POST /api/eval/token. "
+                    "Tokens expire after 7 days and can be revoked on "
+                    "logout/password change; refresh via POST /api/auth/refresh.",
                 },
             },
             headers={"WWW-Authenticate": "Bearer"},

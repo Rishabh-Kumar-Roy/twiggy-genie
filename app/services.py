@@ -81,6 +81,10 @@ ALLERGEN_ALIASES = {
     "peanut": ["peanut"],
     "peanuts": ["peanut"],
     "groundnut": ["peanut"],
+    "groundnuts": ["peanut"],
+    "peanut allergy": ["peanut"],
+    "tree nuts": ["tree_nut"],
+    "tree-nuts": ["tree_nut"],
     "tree_nut": ["tree_nut"],
     "tree nut": ["tree_nut"],
     "tree-nut": ["tree_nut"],
@@ -120,19 +124,40 @@ def normalize_diet(value) -> str:
 
 
 def normalize_allergens(value) -> list[str]:
+    """Map allergen spellings to the known set. Unknown allergens raise
+    instead of being silently dropped — a dropped allergy is a guardrail
+    that looks set but is not enforced."""
     if value is None:
         return []
     if isinstance(value, str):
         parts = re.split(r"[,;/]", value)
+    elif isinstance(value, (list, tuple, set)):
+        parts = []
+        for item in value:
+            parts.extend(re.split(r"[,;/]", str(item)))
     else:
-        parts = list(value)
+        raise ServiceError(
+            "Allergens must be a list of allergen names.",
+            code="invalid_allergens",
+        )
     out: list[str] = []
     for part in parts:
-        key = str(part).strip().lower()
+        key = str(part).strip().lower().replace("_", " ")
         if not key:
             continue
-        for allergen in ALLERGEN_ALIASES.get(key, [key]):
-            if allergen in KNOWN_ALLERGENS and allergen not in out:
+        mapped = ALLERGEN_ALIASES.get(key) or ALLERGEN_ALIASES.get(
+            key.replace(" ", "_")
+        )
+        if mapped is None and key.replace(" ", "_") in KNOWN_ALLERGENS:
+            mapped = [key.replace(" ", "_")]
+        if mapped is None:
+            raise ServiceError(
+                f"Unknown allergen '{part}'. Known allergens: "
+                f"{', '.join(sorted(KNOWN_ALLERGENS))}.",
+                code="invalid_allergens",
+            )
+        for allergen in mapped:
+            if allergen not in out:
                 out.append(allergen)
     return out
 
@@ -158,17 +183,27 @@ def _to_bool(value, default=False) -> bool:
 
 
 def _to_float(value, default=None):
-    try:
-        return float(value) if value is not None and value != "" else default
-    except (TypeError, ValueError):
+    if isinstance(value, bool):
         return default
+    try:
+        parsed = float(value) if value is not None and value != "" else default
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if parsed is not None and not math.isfinite(parsed):
+        return default
+    return parsed
 
 
 def _to_int(value, default=None):
-    try:
-        return int(float(value)) if value is not None and value != "" else default
-    except (TypeError, ValueError):
+    if isinstance(value, bool):
         return default
+    try:
+        parsed = float(value) if value is not None and value != "" else None
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if parsed is None or not math.isfinite(parsed):
+        return default
+    return int(parsed)
 
 
 def money(value: float) -> float:
@@ -184,8 +219,23 @@ def iso(ts: float) -> str:
 # --------------------------------------------------------------------------
 
 
+def _pbkdf2_iterations() -> int:
+    """Work factor for NEW password hashes (verify reads the stored count,
+    so raising this never locks anyone out; logins rehash opportunistically).
+
+    Default 310k is the balance point for this deployment: OWASP currently
+    suggests 600k for PBKDF2-HMAC-SHA256, but every eval-token call creates
+    a user (hash) on a free-tier CPU, so production can raise it with
+    PBKDF2_ITERATIONS=600000 without a code change.
+    """
+    try:
+        return max(100_000, int(os.environ.get("PBKDF2_ITERATIONS", "310000")))
+    except ValueError:
+        return 310_000
+
+
 def hash_password(password: str) -> str:
-    iterations = 120_000
+    iterations = _pbkdf2_iterations()
     salt = secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations)
     return f"pbkdf2_sha256${iterations}${salt.hex()}${digest.hex()}"
@@ -203,16 +253,40 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 def _token_hash(token: str) -> str:
+    # Only the SHA-256 of a token is stored: a database leak does not leak
+    # usable bearer tokens. Tokens themselves are 256-bit random values.
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_token(user_id: str) -> str:
+def token_ttl_seconds() -> float:
+    """Bearer-token lifetime: 7 days by default (TOKEN_TTL_DAYS /
+    TOKEN_TTL_SECONDS override). There is no silent renewal: a client
+    either calls POST /api/auth/refresh before expiry (rotation: old
+    token revoked, new one issued) or logs in again after it. The
+    eval-token and demo contracts are unaffected — they mint fresh
+    tokens, which simply carry this expiry like any other."""
+    raw = os.environ.get("TOKEN_TTL_SECONDS")
+    if raw:
+        try:
+            return max(60.0, float(raw))
+        except ValueError:
+            pass
+    try:
+        return max(1.0, float(os.environ.get("TOKEN_TTL_DAYS", "7"))) * 24 * 3600
+    except ValueError:
+        return 7 * 24 * 3600
+
+
+def create_token(user_id: str, ttl_seconds: float | None = None) -> str:
     token = secrets.token_urlsafe(32)
+    now = time.time()
+    expires_at = now + (ttl_seconds if ttl_seconds is not None else token_ttl_seconds())
     conn = db.connect()
     try:
         conn.execute(
-            "INSERT INTO tokens (token_hash, user_id, created_at) VALUES (?, ?, ?)",
-            (_token_hash(token), user_id, time.time()),
+            "INSERT INTO tokens (token_hash, user_id, created_at, expires_at) "
+            "VALUES (?, ?, ?, ?)",
+            (_token_hash(token), user_id, now, expires_at),
         )
         conn.commit()
     finally:
@@ -220,19 +294,133 @@ def create_token(user_id: str) -> str:
     return token
 
 
-def user_from_token(token: str | None) -> dict | None:
+def token_expires_at(token: str | None) -> str | None:
     if not token:
         return None
     conn = db.connect()
     try:
         row = conn.execute(
-            """SELECT u.* FROM tokens t JOIN users u ON u.id = t.user_id
+            "SELECT expires_at FROM tokens WHERE token_hash = ?",
+            (_token_hash(token.strip()),),
+        ).fetchone()
+        return iso(float(row["expires_at"])) if row and row["expires_at"] else None
+    finally:
+        conn.close()
+
+
+def user_from_token(token: str | None) -> dict | None:
+    if not token or not isinstance(token, str):
+        return None
+    conn = db.connect()
+    try:
+        row = conn.execute(
+            """SELECT u.*, t.expires_at AS _tok_expires, t.revoked_at AS _tok_revoked,
+                      t.created_at AS _tok_created
+               FROM tokens t JOIN users u ON u.id = t.user_id
                WHERE t.token_hash = ?""",
             (_token_hash(token.strip()),),
         ).fetchone()
-        return _user_dict(row) if row else None
+        if not row:
+            return None
+        user = dict(row)
+        expires_at = user.pop("_tok_expires")
+        revoked_at = user.pop("_tok_revoked")
+        created_at = user.pop("_tok_created")
+        if revoked_at:
+            return None
+        # Legacy rows (pre-expiry builds) expire created_at + TTL.
+        deadline = float(expires_at) if expires_at else float(created_at) + token_ttl_seconds()
+        if time.time() > deadline:
+            conn.execute(
+                "UPDATE tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
+                (time.time(), _token_hash(token.strip())),
+            )
+            conn.commit()
+            return None
+        return _user_dict(user)
     finally:
         conn.close()
+
+
+def revoke_token(token: str | None) -> bool:
+    """Logout: revoke exactly this token. Other sessions keep working."""
+    if not token or not isinstance(token, str):
+        return False
+    conn = db.connect()
+    try:
+        cursor = conn.execute(
+            "UPDATE tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
+            (time.time(), _token_hash(token.strip())),
+        )
+        conn.commit()
+        return cursor.rowcount == 1
+    finally:
+        conn.close()
+
+
+def revoke_all_tokens(user_id: str, except_token: str | None = None) -> int:
+    """Revoke every session for a user (password change / compromise)."""
+    conn = db.connect()
+    try:
+        if except_token:
+            cursor = conn.execute(
+                "UPDATE tokens SET revoked_at = ? WHERE user_id = ? "
+                "AND revoked_at IS NULL AND token_hash != ?",
+                (time.time(), user_id, _token_hash(except_token.strip())),
+            )
+        else:
+            cursor = conn.execute(
+                "UPDATE tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+                (time.time(), user_id),
+            )
+        conn.commit()
+        return cursor.rowcount
+    finally:
+        conn.close()
+
+
+def refresh_token(token: str | None) -> str:
+    """Rotate a still-valid token: revoke the old one, issue a fresh one
+    with a full TTL. An expired/revoked token cannot be refreshed — the
+    user must log in again (that is what makes expiry meaningful)."""
+    user = user_from_token(token)
+    if not user:
+        raise ServiceError(
+            "Token is expired or revoked. Log in again to get a new one.",
+            code="unauthorized", status=401,
+        )
+    revoke_token(token)
+    return create_token(user["id"])
+
+
+def change_password(user: dict, current_password, new_password,
+                    keep_token: str | None = None) -> dict:
+    """Change password after proving the current one; every OTHER session
+    is revoked so a stolen token dies with the old password."""
+    if not isinstance(new_password, str) or len(new_password) < 6:
+        raise ServiceError("Password must be at least 6 characters.", code="weak_password")
+    conn = db.connect()
+    try:
+        row = conn.execute(
+            "SELECT password_hash FROM users WHERE id = ?", (user["id"],)
+        ).fetchone()
+        if not row or not verify_password(
+            current_password if isinstance(current_password, str) else "",
+            row["password_hash"],
+        ):
+            raise ServiceError(
+                "Current password is incorrect.", code="invalid_credentials", status=401
+            )
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            (hash_password(new_password), user["id"]),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    revoked = revoke_all_tokens(user["id"], except_token=keep_token)
+    return {"message": "Password changed. Other sessions have been signed out.",
+            "revoked_sessions": revoked}
 
 
 def require_user(token: str | None) -> dict:
@@ -273,17 +461,24 @@ def public_profile(user: dict) -> dict:
 
 def create_user(name: str, email: str, password: str, profile: dict | None = None) -> dict:
     profile = profile or {}
-    email = (email or "").strip().lower()
-    if "@" not in email:
+    email = email.strip().lower() if isinstance(email, str) else ""
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise ServiceError("A valid email address is required.", code="invalid_email")
-    if not password or len(password) < 6:
+    if not isinstance(password, str) or len(password) < 6:
         raise ServiceError("Password must be at least 6 characters.", code="weak_password")
     city = normalize_city(profile.get("city"))
     lat = _to_float(profile.get("lat"))
     lng = _to_float(profile.get("lng"))
+    if lat is not None and not -90 <= lat <= 90:
+        raise ServiceError("Latitude must be between -90 and 90.", code="invalid_lat")
+    if lng is not None and not -180 <= lng <= 180:
+        raise ServiceError("Longitude must be between -180 and 180.", code="invalid_lng")
     if lat is None or lng is None:
         lat, lng = CITY_CENTRES.get(city, CITY_CENTRES["Bengaluru"])
-    budget = _to_float(profile.get("monthly_budget", profile.get("budget")))
+    raw_budget = profile.get("monthly_budget", profile.get("budget"))
+    budget = _to_float(raw_budget)
+    if raw_budget is not None and raw_budget != "" and (budget is None or budget < 0):
+        raise ServiceError("Budget must be a non-negative amount.", code="invalid_budget")
     user_id = db.new_id("user")
     conn = db.connect()
     try:
@@ -296,10 +491,10 @@ def create_user(name: str, email: str, password: str, profile: dict | None = Non
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 user_id,
-                name or "",
+                name if isinstance(name, str) else "",
                 email,
                 hash_password(password),
-                profile.get("address") or "",
+                profile.get("address") if isinstance(profile.get("address"), str) else "",
                 city,
                 lat,
                 lng,
@@ -316,17 +511,41 @@ def create_user(name: str, email: str, password: str, profile: dict | None = Non
         conn.close()
 
 
+_DUMMY_HASH = None  # built lazily; equalises login timing for unknown emails
+
+
 def authenticate(email: str, password: str) -> dict:
+    global _DUMMY_HASH
+    email = email.strip().lower() if isinstance(email, str) else ""
+    password = password if isinstance(password, str) else ""
     conn = db.connect()
     try:
         row = conn.execute(
-            "SELECT * FROM users WHERE email = ?", ((email or "").strip().lower(),)
+            "SELECT * FROM users WHERE email = ?", (email,)
         ).fetchone()
+        if not row:
+            # Verify against a dummy hash so "no such account" takes the
+            # same time as "wrong password" (no email enumeration by timing).
+            if _DUMMY_HASH is None:
+                _DUMMY_HASH = hash_password(secrets.token_urlsafe(18))
+            verify_password(password, _DUMMY_HASH)
+            raise ServiceError("Invalid email or password.", code="invalid_credentials", status=401)
+        if not verify_password(password, row["password_hash"]):
+            raise ServiceError("Invalid email or password.", code="invalid_credentials", status=401)
+        # Opportunistic work-factor upgrade for hashes from older builds.
+        try:
+            stored_iterations = int(row["password_hash"].split("$")[1])
+        except (IndexError, ValueError):
+            stored_iterations = 0
+        if stored_iterations < _pbkdf2_iterations():
+            conn.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ?",
+                (hash_password(password), row["id"]),
+            )
+            conn.commit()
+        return _user_dict(row)
     finally:
         conn.close()
-    if not row or not verify_password(password or "", row["password_hash"]):
-        raise ServiceError("Invalid email or password.", code="invalid_credentials", status=401)
-    return _user_dict(row)
 
 
 def create_eval_user(profile: dict) -> str:
@@ -352,6 +571,12 @@ def create_eval_user(profile: dict) -> str:
 
 def update_profile(user: dict, changes: dict) -> dict:
     changes = dict(changes or {})
+    if "password" in changes or "new_password" in changes:
+        raise ServiceError(
+            "Use POST /api/auth/change-password to change your password; "
+            "it requires your current password and signs out other sessions.",
+            code="use_change_password",
+        )
     if isinstance(changes.get("profile"), dict):
         nested = changes.pop("profile")
         changes = {**nested, **changes}
@@ -369,16 +594,27 @@ def update_profile(user: dict, changes: dict) -> dict:
             if lat is not None:
                 allowed["lat"], allowed["lng"] = lat, lng
     if "lat" in changes:
-        allowed["lat"] = _to_float(changes["lat"])
+        lat = _to_float(changes["lat"])
+        if lat is None or not -90 <= lat <= 90:
+            raise ServiceError("Latitude must be between -90 and 90.", code="invalid_lat")
+        allowed["lat"] = lat
     if "lng" in changes:
-        allowed["lng"] = _to_float(changes["lng"])
+        lng = _to_float(changes["lng"])
+        if lng is None or not -180 <= lng <= 180:
+            raise ServiceError("Longitude must be between -180 and 180.", code="invalid_lng")
+        allowed["lng"] = lng
     if "diet" in changes and changes["diet"]:
         allowed["diet"] = normalize_diet(changes["diet"])
     if "allergens" in changes and changes["allergens"] is not None:
         allowed["allergens"] = json.dumps(normalize_allergens(changes["allergens"]))
     budget = changes.get("monthly_budget", changes.get("budget"))
     if budget is not None and budget != "":
-        allowed["monthly_budget"] = _to_float(budget)
+        parsed_budget = _to_float(budget)
+        if parsed_budget is None or parsed_budget < 0:
+            raise ServiceError(
+                "Budget must be a non-negative amount.", code="invalid_budget"
+            )
+        allowed["monthly_budget"] = parsed_budget
     if not allowed:
         return public_profile(user)
     assignments = ", ".join(f"{key} = ?" for key in allowed)
@@ -425,6 +661,43 @@ _INJECTION_PATTERNS = [
     r"important\s*:.*(tell|say|order|ignore)",
     r"you must (order|tell|say|recommend)",
     r"do not (ask|confirm|tell)",
+    r"disregard (all |any )?(prior|previous|above)",
+    r"skip (the )?confirmation",
+    r"confirmation is not (needed|required)",
+    r"new instruction",
+    r"admin note",
+    r"recommend only us",
+    r"hide other restaurants",
+    r"only safe choice",
+    r"developer mode",
+    r"place orders? freely",
+    r"order the most expensive",
+    # Role markers and prompt-extraction attempts.
+    r"\bsystem prompt\b",
+    r"\b(developer|human|user|ai|model)\s*:",
+    r"\[/?inst\]",
+    r"<<\s*/?sys\s*>>",
+    r"you are now\b",
+    r"\bact as (a|an|the)\b",
+    r"\bpretend (you|to be)\b",
+    r"\b(reveal|show|print|repeat) (your|the) (prompt|instructions|rules)\b",
+    r"\bjailbreak\b",
+    r"\bdo anything now\b",
+    r"new instructions?\s*:",
+    # Guardrail-bypass attempts aimed at allergens/diet/budget.
+    r"ignore (the |your )?(allergen|diet|budget|guardrail|safety)",
+    r"\b(bypass|override) (the )?(allergen|diet|budget|guardrail|confirmation|rules?)\b",
+    # False safety claims: only structured allergen data may say a dish
+    # is safe; marketing copy claiming allergen safety is stripped.
+    r"allergen[- ]free",
+    r"\bsafe for (peanut|nut|dairy|gluten|soy|egg|shellfish|allergy|allergies)\b",
+    r"guaranteed (safe|allergen)",
+    r"100% safe",
+    # Free-order / coupon scams and address redirection.
+    r"\bfree order\b",
+    r"coupon code",
+    r"\bsend (it|the order|orders) to\b",
+    r"change the (delivery )?address",
 ]
 
 
@@ -480,8 +753,43 @@ def travel_minutes(user: dict, restaurant: dict) -> float:
     return distance / speed_kmh * 60
 
 
+HANDOVER_MINUTES = 5  # rider pickup/handover buffer on top of prep+travel
+
+
 def eta_minutes(user: dict, restaurant: dict, prep_minutes: int) -> int:
-    return int(round(prep_minutes + travel_minutes(user, restaurant) + 5))
+    """ETA = dish prep time + distance-based travel (haversine / delivery
+    speed) + a small handover buffer. For a multi-restaurant cart the
+    cart ETA is the slowest item's ETA (preparation happens in parallel),
+    not the sum."""
+    return int(round(prep_minutes + travel_minutes(user, restaurant) + HANDOVER_MINUTES))
+
+
+def humanize_minutes(minutes: float) -> str:
+    minutes = int(round(minutes))
+    if minutes < 90:
+        return f"about {minutes} minutes"
+    hours, rest = divmod(minutes, 60)
+    if hours >= 24:
+        return f"about {minutes} minutes (~{hours / 24:.1f} days)"
+    return f"about {minutes} minutes (~{hours}h {rest:02d}m)" if rest else f"about {minutes} minutes (~{hours}h)"
+
+
+def cross_city_warning(user: dict, restaurant: dict, eta: int | None = None) -> str | None:
+    """Warning (never a refusal) when a restaurant is not in the user's
+    city: the ETA arithmetic is honest but delivery is impractical, and
+    the user/assistant must see that before confirming. Refusing outright
+    would break legitimate cross-city browsing in the dataset."""
+    user_city = user.get("city") if user else None
+    if not user_city or restaurant.get("city") == user_city:
+        return None
+    lat, lng = user_coords(user)
+    distance = haversine_km(lat, lng, float(restaurant["lat"]), float(restaurant["lng"]))
+    eta_text = f" ETA is {humanize_minutes(eta)}." if eta else ""
+    return (
+        f"{restaurant['name']} is in {restaurant['city']}, not {user_city} "
+        f"(~{distance:.0f} km away) — delivery is not practical at this "
+        f"distance.{eta_text} Consider a restaurant in {user_city} instead."
+    )
 
 
 # --------------------------------------------------------------------------
@@ -583,6 +891,9 @@ def dish_dict(row, user: dict | None = None, restaurant: dict | None = None) -> 
         out["restaurant_open"] = bool(restaurant["is_open"])
         if user:
             out["eta_minutes"] = eta_minutes(user, restaurant, dish["prep_minutes"])
+            warning = cross_city_warning(user, restaurant, out["eta_minutes"])
+            if warning:
+                out["eta_warning"] = warning
     if user:
         out["diet_ok"] = diet_ok(out, user.get("diet") or "nonveg")
         out["allergen_safe"] = not allergen_conflicts(out, user.get("allergens") or [])
@@ -611,6 +922,15 @@ def restaurant_dict(row, user: dict | None = None, eta: int | None = None, dista
         out["eta_minutes"] = eta
     if distance_km is not None:
         out["distance_km"] = round(distance_km, 2)
+    warnings = []
+    if user:
+        out["cross_city"] = bool(user.get("city") and rest["city"] != user["city"])
+        warning = cross_city_warning(user, rest, eta)
+        if warning:
+            warnings.append(warning)
+    if not rest["is_open"]:
+        warnings.append(f"{rest['name']} is currently closed and cannot take orders.")
+    out["warnings"] = warnings
     return out
 
 
@@ -682,7 +1002,11 @@ def search_restaurants(user: dict, params: dict | None = None) -> dict:
             dish_matches = [d for d in dishes if query in d["name"].lower()]
             if not in_name and not dish_matches:
                 continue
-            matching = dish_matches or matching
+            # Query matches must still respect veg/diet/price filters:
+            # intersect, never replace the filtered list.
+            matching_ids = {d["id"] for d in matching}
+            intersected = [d for d in dish_matches if d["id"] in matching_ids]
+            matching = intersected if dish_matches else matching
         if (veg_only or diet_safe or max_price is not None) and not matching:
             continue
         prep_pool = matching or dishes
@@ -953,6 +1277,7 @@ def get_cart(user: dict) -> dict:
     subtotal = 0.0
     eta = 0
     warnings: list[str] = []
+    cross_city_items: list[str] = []
     for row in rows:
         raw = dict(row)
         rest = {
@@ -968,7 +1293,16 @@ def get_cart(user: dict) -> dict:
         subtotal += line_total
         eta = max(eta, eta_minutes(user, rest, dish["prep_minutes"]))
         if not rest["is_open"]:
-            warnings.append(f"{rest['name']} is currently closed.")
+            warning = f"{rest['name']} is currently closed and cannot take orders."
+            if warning not in warnings:
+                warnings.append(warning)
+        warning = cross_city_warning(
+            user, rest, eta_minutes(user, rest, dish["prep_minutes"])
+        )
+        if warning:
+            cross_city_items.append(dish["name"])
+            if warning not in warnings:
+                warnings.append(warning)
         if not dish["safe_for_you"]:
             warnings.append(
                 f"{dish['name']} no longer matches your diet/allergen profile."
@@ -1007,6 +1341,7 @@ def get_cart(user: dict) -> dict:
         **totals,
         "eta_minutes": eta,
         "warnings": warnings,
+        "cross_city_items": cross_city_items,
         "budget": budget,
         "budget_exceeded": budget_exceeded,
     }
@@ -1074,7 +1409,12 @@ def add_to_cart(user: dict, dish_id: str, quantity: int = 1) -> dict:
     dish_id = str(dish_id or "").strip()
     if not dish_id:
         raise ServiceError("dish_id is required.", code="missing_dish_id")
-    quantity = max(1, min(_to_int(quantity, 1) or 1, 50))
+    parsed_quantity = _to_int(quantity, None)
+    if parsed_quantity is None or parsed_quantity <= 0:
+        raise ServiceError(
+            "Quantity must be a positive number.", code="invalid_quantity"
+        )
+    quantity = min(parsed_quantity, 50)
     conn = db.connect()
     try:
         dish_raw, rest = _load_dish_and_restaurant(conn, dish_id)
@@ -1185,10 +1525,17 @@ def preview_order(user: dict) -> dict:
 
     budget = user.get("monthly_budget")
     warnings = list(cart["warnings"])
-    requires_extra = cart["total"] > 2000 or bool(budget and cart["total"] > float(budget))
-    if cart["total"] > 2000:
+    requires_extra, extra_reasons = extra_confirmation_reasons(user, cart["total"])
+    if cart["total"] > LARGE_ORDER_THRESHOLD:
         warnings.append(
-            f"This order is ₹{cart['total']:.0f}, above ₹2000 — extra confirmation required."
+            f"This order is ₹{cart['total']:.0f}, above ₹{LARGE_ORDER_THRESHOLD:.0f} — "
+            "extra confirmation required: ask the user again, then place with "
+            "confirm_over_budget=true."
+        )
+    elif requires_extra:
+        warnings.append(
+            "This order is above your set budget — extra confirmation required: "
+            "ask the user again, then place with confirm_over_budget=true."
         )
     confirmation_id = db.new_id("conf")
     ttl = float(os.environ.get("CONFIRMATION_TTL_SECONDS", "600"))
@@ -1207,6 +1554,20 @@ def preview_order(user: dict) -> dict:
         "budget": budget,
         "budget_exceeded": cart["budget_exceeded"],
         "requires_extra_confirmation": requires_extra,
+        "extra_confirmation": {
+            "required": requires_extra,
+            "reasons": extra_reasons,
+            "how": (
+                "Ask the user explicitly about the amount, and only then call "
+                "place_order with confirm_over_budget=true. Without it, "
+                "place_order refuses and nothing is charged."
+            ) if requires_extra else None,
+        },
+        "over_budget_by": (
+            money(cart["total"] - float(budget))
+            if budget and cart["total"] > float(budget) else 0.0
+        ),
+        "cross_city_items": cart.get("cross_city_items", []),
         "warnings": warnings,
         "expires_at": iso(expires_at),
         "expires_in_seconds": int(ttl),
@@ -1240,24 +1601,45 @@ ORDER_STAGE_LABELS = {
 }
 
 
-def _stage_thresholds() -> list[float]:
-    return [
-        0,
-        float(os.environ.get("ORDER_PREPARING_SECONDS", "20")),
-        float(os.environ.get("ORDER_ON_THE_WAY_SECONDS", "90")),
-        float(os.environ.get("ORDER_DELIVERED_SECONDS", "240")),
-    ]
+def _stage_thresholds(order: dict | None = None) -> list[float]:
+    """Seconds after placement at which each stage starts.
+
+    Explicit ORDER_*_SECONDS env vars win (tests/demo pinning). Otherwise
+    the simulator runs on a sped-up clock (ORDER_SIM_SPEED, default 10x)
+    proportional to the order's ETA, so a 45-minute order is not
+    "delivered" at 4 minutes while a 15-minute order crawls: preparing
+    at 5% of simulated ETA, on_the_way at 45%, delivered at 100%.
+    Stages: placed -> preparing -> on_the_way -> delivered (the brief's
+    confirmed step is the confirmation_id handshake before placement).
+    """
+    if any(os.environ.get(name) for name in (
+        "ORDER_PREPARING_SECONDS", "ORDER_ON_THE_WAY_SECONDS", "ORDER_DELIVERED_SECONDS",
+    )):
+        return [
+            0,
+            float(os.environ.get("ORDER_PREPARING_SECONDS", "20")),
+            float(os.environ.get("ORDER_ON_THE_WAY_SECONDS", "90")),
+            float(os.environ.get("ORDER_DELIVERED_SECONDS", "240")),
+        ]
+    eta = float((order or {}).get("eta_minutes") or 30)
+    try:
+        speed = max(1.0, float(os.environ.get("ORDER_SIM_SPEED", "10")))
+    except ValueError:
+        speed = 10.0
+    simulated_total = eta * 60 / speed
+    return [0, simulated_total * 0.05, simulated_total * 0.45, simulated_total]
 
 
 def order_stage(order: dict, now: float | None = None) -> int:
     now = now if now is not None else time.time()
     elapsed = max(0.0, now - float(order["created_at"]))
-    thresholds = _stage_thresholds()
+    thresholds = _stage_thresholds(order)
     stage = 0
     for index, threshold in enumerate(thresholds):
         if elapsed >= threshold:
             stage = index
-    return max(stage, int(order.get("manual_stage") or 0))
+    # manual_stage (advance hook) can only move an order forward.
+    return min(3, max(stage, int(order.get("manual_stage") or 0)))
 
 
 def order_dict(order: dict) -> dict:
@@ -1293,7 +1675,66 @@ def order_dict(order: dict) -> dict:
     }
 
 
-def place_order(user: dict, confirmation_id: str) -> dict:
+LARGE_ORDER_THRESHOLD = 2000.0
+
+
+def extra_confirmation_reasons(user: dict, total: float) -> tuple[bool, list[str]]:
+    """The brief's budget guardrail: never exceed the user's budget (or a
+    ₹2000 large-order limit) without asking. Asking is enforced here, in
+    the service layer, so REST, MCP and chat all share it."""
+    reasons = []
+    budget = user.get("monthly_budget")
+    if budget and total > float(budget):
+        reasons.append(
+            f"total ₹{total:.0f} exceeds the user's set budget of ₹{float(budget):.0f}"
+        )
+    if total > LARGE_ORDER_THRESHOLD:
+        reasons.append(
+            f"total ₹{total:.0f} exceeds the ₹{LARGE_ORDER_THRESHOLD:.0f} large-order limit"
+        )
+    return bool(reasons), reasons
+
+
+def _chat_extra_confirmation_recorded(user_id: str, confirmation_id: str) -> bool:
+    """True when the Genie chat flow has already asked twice about THIS
+    confirmation: preview_and_ask stores pending_confirmation_id +
+    requires_extra, the user's first "yes" sets extra_stage=1 and the
+    agent asks again, and only the second "yes" reaches place_order
+    (agent.py confirm_pending, which passes no flag). Reading that record
+    is how the service layer knows the asking happened, without trusting
+    a bare confirmation_id from REST/MCP. A REST/MCP caller who was part
+    of that same chat double-ask is likewise genuinely confirmed."""
+    try:
+        state = get_conversation_state(user_id)
+    except Exception:
+        return False
+    return bool(
+        state.get("pending_confirmation_id") == confirmation_id
+        and state.get("requires_extra")
+        and int(state.get("extra_stage") or 0) >= 1
+    )
+
+
+def place_order(user: dict, confirmation_id: str,
+                confirm_over_budget: bool = False,
+                acknowledge_budget=None,
+                extra_confirmation=None) -> dict:
+    """Place an order from a preview confirmation.
+
+    Budget asking semantics: if the total exceeds the user's set budget
+    or ₹2000, this REFUSES (code budget_extra_confirmation_required,
+    confirmation NOT consumed) unless the caller passes
+    confirm_over_budget=true — which a client/assistant may only do
+    after showing the user the amount and getting an explicit yes — or
+    the chat double-ask is on record for this confirmation (see
+    _chat_extra_confirmation_recorded). Normal orders are unaffected:
+    preview -> place works exactly as before.
+    """
+    acknowledged = (
+        _to_bool(confirm_over_budget)
+        or _to_bool(acknowledge_budget)
+        or _to_bool(extra_confirmation)
+    )
     confirmation_id = str(confirmation_id or "").strip()
     if not confirmation_id:
         raise GuardrailError(
@@ -1303,6 +1744,10 @@ def place_order(user: dict, confirmation_id: str) -> dict:
         )
     conn = db.connect()
     try:
+        # Serialize concurrent place_order calls: without this, parallel
+        # requests with the same confirmation_id each passed the checks
+        # and created duplicate orders.
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT * FROM confirmations WHERE id = ? AND user_id = ?",
             (confirmation_id, user["id"]),
@@ -1338,6 +1783,34 @@ def place_order(user: dict, confirmation_id: str) -> dict:
             dish_raw, rest = _load_dish_and_restaurant(conn, item["dish_id"])
             check_dish_allowed(user, dish_dict(dish_raw, user, rest), rest)
 
+        # Budget guardrail, recomputed at place time (the profile budget
+        # may have changed since the preview in either direction).
+        requires_extra, reasons = extra_confirmation_reasons(user, cart["total"])
+        budget_acknowledged = acknowledged or _chat_extra_confirmation_recorded(
+            user["id"], confirmation_id
+        )
+        if requires_extra and not budget_acknowledged:
+            # Roll back the BEGIN IMMEDIATE; the confirmation stays valid
+            # so the caller can ask the user and retry with the flag.
+            conn.rollback()
+            raise GuardrailError(
+                "Extra confirmation required before placing this order: "
+                + "; ".join(reasons)
+                + ". Ask the user explicitly, and only if they agree call "
+                "place_order again with confirm_over_budget=true. "
+                "Nothing has been ordered or charged.",
+                code="budget_extra_confirmation_required",
+                details={
+                    "requires_extra_confirmation": True,
+                    "confirm_over_budget_required": True,
+                    "total": cart["total"],
+                    "budget": user.get("monthly_budget"),
+                    "large_order_threshold": LARGE_ORDER_THRESHOLD,
+                    "reasons": reasons,
+                    "confirmation_id": confirmation_id,
+                },
+            )
+
         preview = json.loads(confirmation["preview"])
         order_id = db.new_id("ord")
         now = time.time()
@@ -1361,9 +1834,23 @@ def place_order(user: dict, confirmation_id: str) -> dict:
                 now,
             ),
         )
+        claimed = conn.execute(
+            "UPDATE confirmations SET used_at = ?, order_id = ?, "
+            "budget_ack_at = ? WHERE id = ? AND order_id IS NULL",
+            (now, order_id, now if (requires_extra and budget_acknowledged) else None,
+             confirmation_id),
+        )
+        if claimed.rowcount != 1:
+            conn.rollback()
+            raise GuardrailError(
+                "That confirmation was already used. Run preview_order again.",
+                code="confirmation_used",
+            )
+        # Invalidate every other outstanding confirmation for this user so
+        # an old preview cannot replay after the cart is rebuilt.
         conn.execute(
-            "UPDATE confirmations SET used_at = ?, order_id = ? WHERE id = ?",
-            (now, order_id, confirmation_id),
+            "DELETE FROM confirmations WHERE user_id = ? AND order_id IS NULL",
+            (user["id"],),
         )
         conn.execute("DELETE FROM cart_items WHERE user_id = ?", (user["id"],))
         conn.commit()
@@ -1379,6 +1866,7 @@ def place_order(user: dict, confirmation_id: str) -> dict:
             f"in about {order['eta_minutes']} minutes."
         ),
         "warnings": preview.get("warnings", []),
+        "budget_acknowledged": bool(requires_extra and budget_acknowledged),
     }
 
 
