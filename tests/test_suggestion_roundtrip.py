@@ -75,6 +75,12 @@ ROUNDTRIP = [
     ("Chicken biryani for two", PUNE_NONVEG, []),
     ("A light veg lunch", PUNE_VEG, []),
     ("Paneer biryani", PUNE_VEG, []),
+    ("Both", PUNE_NONVEG,
+     ["Schezwan fried rice", "add a dessert", "Make it two"]),
+    ("Swap it", PUNE_NONVEG,
+     ["veg dinner chahiye under 400", "actually non-veg chalega"]),
+    ("Keep this", PUNE_NONVEG,
+     ["veg dinner chahiye under 400", "actually non-veg chalega"]),
 ]
 
 
@@ -144,6 +150,14 @@ def test_suggestion_roundtrip(client, make_user, suggestion, profile, setup):
         assert items and response["cart"]["total"] <= 300
     elif suggestion == "Chicken biryani for two":
         assert items and items[0]["quantity"] == 2
+    elif suggestion == "Both":
+        assert len(items) == 2
+        assert all(i["quantity"] == 2 for i in items), response["reply"]
+    elif suggestion == "Swap it":
+        assert items and items[0]["veg_type"] == "nonveg", response["reply"]
+    elif suggestion == "Keep this":
+        assert items and items[0]["veg_type"] == "veg", response["reply"]
+        assert names(response) == names(before)
     elif suggestion == "Paneer biryani":
         assert items and all(i["veg_type"] == "veg" for i in items)
 

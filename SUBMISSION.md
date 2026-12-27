@@ -6,15 +6,15 @@ stay up until 31 Jan. Submission = public GitHub repo (created after
 21 Dec 12:00 AM) + live link + 3-line summary + declaration. No zip, no
 video.
 
-## 3-line summary (paste as-is, after filling 637)
+## 3-line summary (paste as-is, after filling 664)
 
-<!-- Maintainer: replace every 637 in README.md, WALKTHROUGH.md
+<!-- Maintainer: replace every 664 in README.md, WALKTHROUGH.md
      and this file with the final count from `python -m pytest tests -q`
      at integration time, then recount characters if the form asks. -->
 
 Twiggy Genie is a fictional food-delivery platform (120 restaurants, 3,000 dishes) with an AI ordering assistant available in a streaming web app and as a remote MCP server for Claude, ChatGPT and Cursor.
 One shared service layer enforces allergen, diet/Jain, closed-restaurant and budget guardrails in code across REST, MCP and chat, with confirmation_id-bound ordering and injection-sanitized menu data.
-Verified end to end: 637 tests passing, official MCP client flow, 18/18 organizer-style hidden-test simulation tasks, and 40/40 provided intents passed with zero guardrail violations in committed eval results.
+Verified end to end: 664 tests passing, official MCP client flow, 18/18 organizer-style hidden-test simulation tasks, and 40/40 provided intents passed with zero guardrail violations in committed eval results.
 
 ## Declaration (README + ARCHITECTURE are already in the repo)
 
@@ -90,4 +90,4 @@ Read `WALKTHROUGH.md`, run the 5-minute demo script once on the live
 link, and skim `app/services.py` (`check_dish_allowed`, `preview_order`,
 `place_order`, `sanitize_description`) and `app/agent.py` (ask-vs-act
 flow) so you can explain them line by line. Know the numbers: 40/40
-evals, 0 guardrail violations, 637 tests, 18/18 hidden-test sim, 9 MCP tools.
+evals, 0 guardrail violations, 664 tests, 18/18 hidden-test sim, 9 MCP tools.

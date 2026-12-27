@@ -401,6 +401,7 @@ class GenieAgent:
         self.state["extra_stage"] = 0
         self.state.pop("pending_alternative", None)
         self.state.pop("pending_alternative_2", None)
+        self._clear_pending_clarification()
         items_text = ", ".join(
             f"{i['quantity']} × {i['name']} ({i['restaurant_name']})" for i in preview["items"]
         )
@@ -521,7 +522,8 @@ class GenieAgent:
         for key in ("pending_confirmation_id", "pending_alternative",
                     "pending_alternative_2", "stated_budget", "requires_extra",
                     "pending_total", "cart_diet", "mood_spicy", "swap_exclude",
-                    "negated_food", "pending_options"):
+                    "negated_food", "pending_options",
+                    "pending_clarification"):
             self.state.pop(key, None)
         self.state["extra_stage"] = 0
         reply = self.t(
@@ -570,6 +572,419 @@ class GenieAgent:
             f"Ho gaya — {added['added']['name']} add kar diya.",
         )
         return self.preview_and_ask(intro)
+
+    # -- pending clarifying questions -------------------------------------
+    #
+    # Live bug (27 Dec): cart had Gulab Jamun + Schezwan Fried Rice,
+    # "Make it two" -> Genie asked "Make which one 2?" -> user answered
+    # "both" -> off-topic decline. A clarifying question must remember
+    # what it asked: the next short answer resolves it (both/dono,
+    # first/second, dish name, yes/no, number), never a decline.
+
+    def _set_pending_clarification(self, kind: str, **context) -> None:
+        self.state["pending_clarification"] = {"type": kind, **context}
+
+    def _clear_pending_clarification(self) -> None:
+        self.state.pop("pending_clarification", None)
+
+    @staticmethod
+    def _base_name(name: str) -> str:
+        return re.sub(r"\s*\(.*\)\s*", "", name).strip()
+
+    def _candidate_chips(self, items: list[dict]) -> list[str]:
+        return [self._base_name(i["name"]) for i in items] + ["Both"]
+
+    def _select_candidates(
+        self, text: str, items: list[dict]
+    ) -> list[dict] | None:
+        """Resolve both/first/second/number/dish-name against candidates."""
+        if not items:
+            return None
+        if re.search(
+            r"\b(both|dono|dono ko|dono hi|sab|sabko|all|all of them|"
+            r"both of them|each one|har ek)\b", text
+        ):
+            return list(items)
+        ordinal = None
+        if re.search(r"\b(first|pehla|pehli|1st|ek number|number ek)\b", text):
+            ordinal = 0
+        elif re.search(r"\b(second|dusra|dusri|doosra|2nd|do number|number do)\b", text):
+            ordinal = 1
+        elif re.search(r"\b(third|teesra|teesri|3rd)\b", text):
+            ordinal = 2
+        elif re.fullmatch(r"(?:option\s+)?([1-9])", text):
+            ordinal = int(text[-1]) - 1
+        if ordinal is not None:
+            return [items[ordinal]] if ordinal < len(items) else None
+        if re.search(r"\b(last|aakhri|akhri)\b", text):
+            return [items[-1]]
+        # Dish-name partial: best unique token overlap, generic tokens
+        # (combo/special) don't count.
+        generic = {"combo", "special", "the", "wala", "wali"}
+        text_tokens = set(re.findall(r"[a-z]+", text)) - generic
+        scored = []
+        for item in items:
+            name_tokens = (
+                set(re.findall(r"[a-z]+", self._base_name(item["name"]).lower()))
+                - generic
+            )
+            scored.append((len(text_tokens & name_tokens), item))
+        best = max(score for score, _ in scored)
+        if best:
+            winners = [item for score, item in scored if score == best]
+            if len(winners) == 1:
+                return winners
+            # e.g. "rice" matching one, "fried rice" matching one;
+            # a tie means the answer named a shared word — take all
+            # tied only if the user said a full shared phrase.
+            return winners if len(text_tokens) > 1 else None
+        return None
+
+    def _reask_pending(self, pending: dict) -> dict:
+        kind = pending.get("type")
+        cart = services.get_cart(self.user)
+        items = [
+            i for i in cart["items"]
+            if i["dish_id"] in (pending.get("dish_ids") or [])
+        ]
+        if kind == "which_item_quantity" and items:
+            names = ", ".join(i["name"] for i in items)
+            return self.finish(
+                self.t(
+                    f"Make which one {pending.get('quantity')}? {names} — "
+                    f"or both?",
+                    f"Kaunsi cheez {pending.get('quantity')} karun? "
+                    f"{names} — ya dono?",
+                ),
+                clarifying_question=True,
+                suggestions=self._candidate_chips(items),
+            )
+        if kind == "which_item_remove" and items:
+            names = ", ".join(i["name"] for i in items)
+            return self.finish(
+                self.t(
+                    f"Remove which one? {names} — or both?",
+                    f"Kaunsa hataun? {names} — ya dono?",
+                ),
+                clarifying_question=True,
+                suggestions=self._candidate_chips(items),
+            )
+        if kind == "swap_or_keep":
+            return self.finish(
+                self.t(
+                    "Swap it for that option, or keep your cart as it is?",
+                    "Swap kar dun, ya cart waisa hi rakhein?",
+                ),
+                clarifying_question=True,
+                suggestions=["Swap it", "Keep this", "Yes, place it"],
+            )
+        return self.finish(
+            self.t(
+                "Sorry, I didn't catch that — could you say it again?",
+                "Samajh nahi aaya — ek baar phir batao?",
+            ),
+            clarifying_question=True,
+            suggestions=self.default_suggestions(),
+        )
+
+    def _is_new_intent(self, text: str) -> bool:
+        """A fresh order/diet/category request, not an answer to the
+        pending question ("nonveg khilao" after a swap offer is a new
+        instruction, "swap" is the answer)."""
+        if text in {
+            "swap it", "keep this", "yes swap it in", "swap it in",
+            "yes add the alternative", "add the alternative",
+            "the cheaper one", "the faster one", "cheaper one",
+            "faster one", "both", "dono", "sasta wala", "budget wala",
+            "budget important hai", "fast wala", "speed wala",
+            "jaldi wala",
+        }:
+            return False
+        return bool(
+            self._has_order_signal(text)
+            or re.search(
+                r"\b(veg|nonveg|jain|egg|chicken|mutton|paneer|biryani|"
+                r"dosa|khilao|khana|chahiye|lao|order|dinner|lunch|"
+                r"breakfast|cuisine|restaurant|menu|sasta|budget|"
+                r"allergy|peanut|spicy|chatpata|dessert|meetha)\b",
+                text,
+            )
+        )
+
+    def handle_pending_clarification(self, text: str) -> dict | None:
+        pending = self.state.get("pending_clarification") or {}
+        kind = pending.get("type")
+        # Alternative/tradeoff offers are pending questions too, stored
+        # in pending_alternative(_2); resolve their answers here so a
+        # plain "no" keeps the cart instead of cancelling everything.
+        if not kind and self.state.get("pending_alternative"):
+            kind = "alternative_offer"
+            pending = {"type": kind}
+        if not kind and self.state.get("pending_options"):
+            kind = "option_pick"
+            pending = {"type": kind}
+        if not kind:
+            return None
+        # Cancel always wins and clears the pending question.
+        if re.search(r"\b(cancel|band kar do|order cancel)\b", text):
+            self._clear_pending_clarification()
+            return None
+        cart = services.get_cart(self.user)
+
+        if kind in {"which_item_quantity", "which_item_remove"}:
+            items = [
+                i for i in cart["items"]
+                if i["dish_id"] in (pending.get("dish_ids") or [])
+            ]
+            if not items:
+                # Stale: cart changed under the question.
+                self._clear_pending_clarification()
+                if len(text.split()) <= 4:
+                    return self.finish(
+                        self.t(
+                            "Your cart changed since I asked, so that "
+                            "question no longer applies. What would you "
+                            "like to do with your cart?",
+                            "Cart change ho gaya, toh wo sawaal ab apply "
+                            "nahi hota. Cart ke saath kya karna hai?",
+                        ),
+                        clarifying_question=True,
+                        suggestions=self.default_suggestions(),
+                    )
+                return None
+            selected = self._select_candidates(text, items)
+            if selected is None:
+                if len(text.split()) <= 4 and not self._has_order_signal(text):
+                    return self._reask_pending(pending)
+                self._clear_pending_clarification()
+                return None
+            self._clear_pending_clarification()
+            if kind == "which_item_quantity":
+                quantity = int(pending.get("quantity") or 1)
+                for item in selected:
+                    self.tool(
+                        "set_cart_item",
+                        {"dish_id": item["dish_id"], "quantity": quantity},
+                        lambda i=item: services.set_cart_item(
+                            self.user, i["dish_id"], quantity
+                        ),
+                    )
+                names = ", ".join(
+                    f"{self._base_name(i['name'])} ×{quantity}"
+                    for i in selected
+                )
+                return self.preview_and_ask(self.t(
+                    f"Done — {names}. Updated order:",
+                    f"Ho gaya — {names}. Updated order:",
+                ))
+            for item in selected:
+                self.tool(
+                    "remove_cart_item",
+                    {"dish_id": item["dish_id"]},
+                    lambda i=item: services.remove_cart_item(
+                        self.user, i["dish_id"]
+                    ),
+                )
+            self.state.pop("pending_confirmation_id", None)
+            names = ", ".join(self._base_name(i["name"]) for i in selected)
+            if services.get_cart(self.user)["items"]:
+                return self.preview_and_ask(self.t(
+                    f"Removed {names}. Updated order:",
+                    f"{names} hata diya. Updated order:",
+                ))
+            return self.finish(
+                self.t(
+                    f"Removed {names}. Your cart is empty now — what "
+                    f"else would you like?",
+                    f"{names} hata diya. Cart khaali hai — aur kya "
+                    f"chahiye?",
+                ),
+                clarifying_question=True,
+                suggestions=self.default_suggestions(),
+            )
+
+        if kind == "swap_or_keep":
+            if self._is_new_intent(text):
+                self._clear_pending_clarification()
+                return None
+            if re.search(r"\b(place it|place order|order kar do|confirm)\b", text):
+                self._clear_pending_clarification()
+                return self.confirm_pending()
+            if re.search(
+                r"\b(swap|badal|change kar|dusra|option se|yes|haan|"
+                r"kar do|kardo)\b", text
+            ) and not re.search(r"\b(keep|rakho|rakhein|nahi|no)\b", text):
+                label = pending.get("label") or "nonveg"
+                self._clear_pending_clarification()
+                result = self.handle_bare_category(label)
+                if result:
+                    return result
+                return self.preview_and_ask(self.t(
+                    "Keeping your cart as it is. Updated order:",
+                    "Cart waisa hi rakha. Updated order:",
+                ))
+            if re.search(
+                r"\b(keep|rakho|rakhein|yahi|waisa hi|nahi|no|rehne do)\b",
+                text,
+            ):
+                self._clear_pending_clarification()
+                if cart["items"]:
+                    return self.preview_and_ask(self.t(
+                        "Done — keeping your cart as it is. Updated order:",
+                        "Ho gaya — cart waisa hi rakha. Updated order:",
+                    ))
+                return self.finish(
+                    self.t(
+                        "Okay, nothing added. What would you like?",
+                        "Theek hai, kuch add nahi kiya. Kya chahiye?",
+                    ),
+                    clarifying_question=True,
+                    suggestions=self.default_suggestions(),
+                )
+            if len(text.split()) <= 4 and not self._has_order_signal(text):
+                return self._reask_pending(pending)
+            self._clear_pending_clarification()
+            return None
+
+        if kind == "alternative_offer":
+            if self._is_new_intent(text):
+                self.state.pop("pending_alternative", None)
+                self.state.pop("pending_alternative_2", None)
+                return None
+            tradeoff = bool(self.state.get("pending_alternative_2"))
+            if re.search(r"\b(show other options|show options|other options|aur options|options dikhao)\b", text):
+                return None  # existing handler lists alternatives
+            if tradeoff and re.search(
+                r"\b(both|dono|sab|all)\b", text
+            ):
+                return self.finish(
+                    self.t(
+                        "Pick one of the two — the cheaper one or the "
+                        "faster one?",
+                        "Dono mein se ek choose karo — sasta wala ya "
+                        "fast wala?",
+                    ),
+                    clarifying_question=True,
+                    suggestions=["The cheaper one", "The faster one"],
+                )
+            if tradeoff and (
+                re.search(r"\b(faster|fast|jaldi|speed|quick|eta|second|dusra|2)\b", text)
+                and not re.search(r"\b(cheaper|sasta|budget|first|pehla|1)\b", text)
+            ):
+                self.state["pending_alternative"] = self.state.pop(
+                    "pending_alternative_2"
+                )
+                return self.accept_alternative()
+            if re.search(
+                r"\b(swap|add|yes|haan|kar do|kardo|cheaper|sasta|"
+                r"budget|first|pehla|theek hai|ok|okay|sure|chalega)\b",
+                text,
+            ) and not re.search(r"\b(nahi|no|keep|rakho|rakhein)\b", text):
+                return self.accept_alternative()
+            if re.search(
+                r"\b(no|nahi|keep|rakho|rakhein|yahi|waisa hi|rehne do|"
+                r"mat karo)\b", text
+            ):
+                self.state.pop("pending_alternative", None)
+                self.state.pop("pending_alternative_2", None)
+                if cart["items"]:
+                    return self.preview_and_ask(self.t(
+                        "Done — keeping your cart as it is. Updated order:",
+                        "Ho gaya — cart waisa hi rakha. Updated order:",
+                    ))
+                return self.finish(
+                    self.t(
+                        "Okay, nothing added. What would you like instead?",
+                        "Theek hai, kuch add nahi kiya. Kya chahiye?",
+                    ),
+                    clarifying_question=True,
+                    suggestions=self.default_suggestions(),
+                )
+            if len(text.split()) <= 4 and not self._has_order_signal(text):
+                return self.finish(
+                    self.t(
+                        "Shall I go with that option, or keep things "
+                        "as they are?",
+                        "Wo option le lun, ya waisa hi rakhein?",
+                    ),
+                    clarifying_question=True,
+                    suggestions=(
+                        ["The cheaper one", "The faster one"]
+                        if tradeoff
+                        else ["Yes, swap it in", "Keep this"]
+                    ),
+                )
+            return None
+
+        if kind == "option_pick":
+            if self._is_new_intent(text) and not self._select_candidates(
+                text,
+                [
+                    {"dish_id": i, "name": ""}
+                    for i in (self.state.get("pending_options") or [])
+                ],
+            ):
+                # Dish-name picks are handled below; anything else
+                # naming food is a fresh request.
+                if not self.parse_specific_dish(text):
+                    self.state.pop("pending_options", None)
+                    return None
+            option_ids = self.state.get("pending_options") or []
+            conn = db.connect()
+            try:
+                rows = {
+                    row["id"]: dict(row)
+                    for row in conn.execute(
+                        "SELECT * FROM dishes WHERE id IN (%s)"
+                        % ",".join("?" * len(option_ids)),
+                        option_ids,
+                    ).fetchall()
+                } if option_ids else {}
+            finally:
+                conn.close()
+            options = [
+                {"dish_id": dish_id, "name": rows[dish_id]["name"]}
+                for dish_id in option_ids if dish_id in rows
+            ]
+            if not options:
+                self.state.pop("pending_options", None)
+                return None
+            selected = self._select_candidates(text, options)
+            if selected and len(selected) == 1:
+                return self.handle_pending_option_pick(
+                    self._base_name(selected[0]["name"]).lower()
+                )
+            if selected and len(selected) > 1:
+                names = ", ".join(
+                    self._base_name(o["name"]) for o in options
+                )
+                return self.finish(
+                    self.t(
+                        f"Pick one of these: {names}.",
+                        f"Inmein se ek choose karo: {names}.",
+                    ),
+                    clarifying_question=True,
+                    suggestions=[
+                        self._base_name(o["name"]) for o in options
+                    ],
+                )
+            if len(text.split()) <= 4 and not self._has_order_signal(text):
+                names = ", ".join(
+                    self._base_name(o["name"]) for o in options
+                )
+                return self.finish(
+                    self.t(
+                        f"Which one? {names}.",
+                        f"Kaunsa wala? {names}.",
+                    ),
+                    clarifying_question=True,
+                    suggestions=[
+                        self._base_name(o["name"]) for o in options
+                    ],
+                )
+            self.state.pop("pending_options", None)
+            return None
+        return None
 
     # -- parsing ----------------------------------------------------------
 
@@ -1742,12 +2157,18 @@ class GenieAgent:
             )
         if len(cart["items"]) > 1:
             names = ", ".join(i["name"] for i in cart["items"])
+            self._set_pending_clarification(
+                "which_item_quantity",
+                quantity=quantity,
+                dish_ids=[i["dish_id"] for i in cart["items"]],
+            )
             return self.finish(
                 self.t(
                     f"Make which one {quantity}? Your cart has: {names}.",
                     f"Kaunsi cheez {quantity} karun? Cart mein hai: {names}.",
                 ),
                 clarifying_question=True,
+                suggestions=self._candidate_chips(cart["items"]),
             )
         item = cart["items"][0]
         self.tool(
@@ -1911,9 +2332,14 @@ class GenieAgent:
             target = cart["items"][0]
         if target is None:
             names = ", ".join(i["name"] for i in cart["items"])
+            self._set_pending_clarification(
+                "which_item_remove",
+                dish_ids=[i["dish_id"] for i in cart["items"]],
+            )
             return self.finish(
                 self.t(f"Remove which one? Your cart has: {names}.", f"Kaunsa hataun? Cart mein: {names}."),
                 clarifying_question=True,
+                suggestions=self._candidate_chips(cart["items"]),
             )
         self.tool(
             "remove_cart_item",
@@ -2506,7 +2932,11 @@ class GenieAgent:
             f"cart waisa hi hai. {label} option se swap karun ya yahi "
             f"rakhein? Updated order:",
         )
-        return self.preview_and_ask(intro)
+        result = self.preview_and_ask(intro)
+        self._set_pending_clarification("swap_or_keep", label=relaxed)
+        services.save_conversation_state(self.user["id"], self.state)
+        result["suggestions"] = ["Swap it", "Keep this", "Yes, place it"]
+        return result
 
     def handle_allergen_refinement(self, text: str) -> dict | None:
         """'no peanut' / 'peanut nahi chahiye' with a cart: the allergen
@@ -4024,6 +4454,12 @@ class GenieAgent:
         if self.profile_changes:
             self.remove_unsafe_for_new_order()
 
+        # A pending clarifying question owns the next short answer:
+        # "both" after "Make which one 2?" resolves it, never declines.
+        result = self.handle_pending_clarification(text)
+        if result:
+            return result
+
         # Declining a pending alternative/tradeoff but keeping the cart
         # ("yahi rakho") is neither a confirm nor a cancel-everything.
         if self.state.get("pending_alternative") and re.search(
@@ -4160,7 +4596,8 @@ class GenieAgent:
             for key in ("pending_confirmation_id", "pending_alternative",
                         "pending_alternative_2", "stated_budget", "requires_extra",
                         "cart_diet", "mood_spicy", "swap_exclude",
-                        "negated_food", "pending_options"):
+                        "negated_food", "pending_options",
+                        "pending_clarification"):
                 self.state.pop(key, None)
             self.state["extra_stage"] = 0
             return self.finish(

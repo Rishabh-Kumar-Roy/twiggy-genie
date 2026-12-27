@@ -198,7 +198,7 @@ which is fine for evaluation; see ARCHITECTURE.md for the production path.
 
 ## Tests
 
-<!-- Maintainer: 637 is filled at integration time from the final
+<!-- Maintainer: 664 is filled at integration time from the final
      `python -m pytest tests -q` run; the count changes as lanes land. -->
 
 ```bash
@@ -206,7 +206,7 @@ pip install -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-637 tests covering auth/isolation, search sanitization, cart pricing,
+664 tests covering auth/isolation, search sanitization, cart pricing,
 confirmation flow and invalidation, allergen/diet/Jain/closed-restaurant
 guardrails via REST and MCP, the MCP lifecycle and exact tool names, agent
 clarification/confirmation/multi-turn/Hinglish behaviour, the simulator,
